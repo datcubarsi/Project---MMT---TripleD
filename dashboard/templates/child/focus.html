@@ -1,0 +1,118 @@
+{% extends "child/base_child.html" %}
+{% block title %}Góc tập trung — {{ current_child.name }} · OpenPact{% endblock %}
+
+{% block content %}
+{% set c = current_child %}
+<div class="space-y-6">
+
+  <!-- Public Remote Command Banner (Transparent) -->
+  {% if c.active_remote_notice %}
+  <div class="p-4 rounded-2xl bg-indigo-600 text-white shadow-lg flex items-center justify-between gap-3 reveal-item">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+        <i data-lucide="bell-ring" class="w-4 h-4"></i>
+      </div>
+      <div>
+        <p class="text-xs font-bold uppercase tracking-wider text-indigo-200">Thông báo công khai từ Bố/Mẹ</p>
+        <p class="text-sm font-bold">{{ c.active_remote_notice }}</p>
+      </div>
+    </div>
+    <span class="text-[11px] bg-white/15 px-2.5 py-1 rounded-full font-semibold">Đồng bộ trực tiếp</span>
+  </div>
+  {% endif %}
+
+  <!-- Greeting -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
+    <div>
+      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Không gian tự quản của {{ c.name }}</span>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight-pro text-slate-900 mt-2">
+        Chào {{ c.name }}, hôm nay cậu muốn tập trung làm gì?
+      </h1>
+    </div>
+    <a href="/child/requests" class="pro-btn pro-btn-accent px-4 py-2.5 text-xs">
+      <i data-lucide="clock-plus" class="w-4 h-4"></i>
+      Xin thêm giờ / mở app
+    </a>
+  </div>
+
+  <!-- Main Grid: Pomodoro Station + Today's Budget -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 reveal-item reveal-delay-1">
+
+    <!-- Dark Slate Pomodoro Station -->
+    <section class="lg:col-span-6 dark-pro-card rounded-[28px] p-7 text-white flex flex-col items-center justify-between text-center">
+      <div class="w-full flex items-center justify-between">
+        <span class="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+          <i data-lucide="timer" class="w-4 h-4"></i> Trạm Pomodoro
+        </span>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-pomo-preset onclick="setPomoMinutes(15, this)" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white/5 text-slate-400 hover:text-white">15p</button>
+          <button type="button" data-pomo-preset onclick="setPomoMinutes(25, this)" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white/20 text-white">25p</button>
+          <button type="button" data-pomo-preset onclick="setPomoMinutes(45, this)" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white/5 text-slate-400 hover:text-white">45p</button>
+        </div>
+      </div>
+
+      <!-- SVG Progress Ring -->
+      <div class="relative my-6 flex items-center justify-center">
+        <svg class="w-52 h-52 -rotate-90" viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="86" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10" />
+          <circle id="pomo-ring" cx="100" cy="100" r="86" fill="none" stroke="url(#pomoGrad)" stroke-width="10" stroke-linecap="round"
+            style="transition: stroke-dashoffset 0.5s linear;" />
+          <defs>
+            <linearGradient id="pomoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#818cf8" />
+              <stop offset="100%" stop-color="#34d399" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="absolute inset-0 flex flex-col items-center justify-center">
+          <span id="pomo-time" class="text-5xl font-extrabold tracking-tight-pro tabular-nums">25:00</span>
+          <span class="text-xs text-slate-400 mt-1">Tập trung sâu</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5 w-full">
+        <button type="button" onclick="togglePomodoro()" class="pro-btn flex-1 py-3 bg-white text-slate-900 hover:bg-slate-100 text-xs">
+          <i data-lucide="play" class="w-4 h-4"></i>
+          <span id="pomo-toggle-label">Bắt đầu tập trung</span>
+        </button>
+        <button type="button" onclick="resetPomodoro()" class="pro-btn px-4 py-3 bg-white/10 text-white hover:bg-white/15 text-xs" title="Đặt lại">
+          <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </section>
+
+    <!-- Time Budget & Schedules -->
+    <section class="lg:col-span-6 space-y-5">
+      <div class="pro-card rounded-3xl p-6">
+        <p class="text-xs font-bold text-slate-500">Ngân sách máy tính hôm nay của cậu</p>
+        <div class="mt-2 flex items-baseline justify-between">
+          <span class="text-3xl font-extrabold text-slate-900 tabular-nums">{{ c.used_today_str }}</span>
+          <span class="text-xs font-bold text-slate-400 tabular-nums">Hạn mức {{ c.daily_limit_str }}</span>
+        </div>
+        {% set pct = ((c.used_today_min / c.daily_limit_min) * 100) | round | int %}
+        <div class="mt-3.5 h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
+          <div class="h-full rounded-full" style="width: {{ 100 if pct > 100 else pct }}%; background: {{ c.color }};"></div>
+        </div>
+        <p class="mt-3 text-xs text-slate-500">Giải trí còn lại hôm nay: <strong class="text-slate-900 tabular-nums">{{ c.entertainment_left_min }} phút</strong>.</p>
+      </div>
+
+      <div class="pro-card rounded-3xl p-6">
+        <h2 class="text-base font-extrabold text-slate-900 mb-3.5">Khung giờ hôm nay</h2>
+        <div class="space-y-2.5">
+          {% for slot in c.schedules %}
+          <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50/90 border border-slate-200/70">
+            <div>
+              <p class="text-xs font-bold text-slate-900">{{ slot.label }}</p>
+              <p class="text-[11px] text-slate-500 tabular-nums">{{ slot.window }}</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-emerald' if slot.status == 'Đang mở' else ('tinted-amber' if 'Còn' in slot.status else 'tinted-slate') }}">
+              {{ slot.status }}
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

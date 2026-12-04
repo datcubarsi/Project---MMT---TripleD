@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% set role = 'parent' %}
+
+{% block body %}
+  {% include "components/navbar.html" %}
+  {% include "components/family_bar.html" %}
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 pb-20">
+    {% block content %}{% endblock %}
+  </main>
+
+  {% include "components/modals.html" %}
+{% endblock %}

@@ -1,0 +1,262 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập — OpenPact{% endblock %}
+
+{% block body %}
+<main class="min-h-screen flex items-center justify-center p-4 sm:p-8">
+  <div class="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+
+    <!-- Left Showcase Panel (Dark Editorial Bento) -->
+    <section class="lg:col-span-5 dark-pro-card rounded-[28px] p-8 sm:p-10 text-white flex flex-col justify-between reveal-item">
+      <div>
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shadow-inner">
+            <svg viewBox="0 0 32 32" class="w-5 h-5" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="12.5" cy="16" r="6.2" stroke="#818cf8" stroke-width="2.4"/><circle cx="19.5" cy="16" r="6.2" stroke="#34d399" stroke-width="2.4"/><circle cx="16" cy="16" r="1.8" fill="#ffffff"/></svg>
+          </div>
+          <div>
+            <h1 class="text-lg font-extrabold tracking-tight-pro leading-none">OpenPact</h1>
+            <p class="text-xs text-slate-400 mt-0.5">Transparent Family Pact</p>
+          </div>
+        </div>
+
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight-pro mt-9 leading-snug">
+          Đồng hành cùng con bằng
+          <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-sky-300 to-emerald-300">
+            sự minh bạch & đồng thuận
+          </span>
+        </h2>
+        <p class="text-sm text-slate-400 mt-3 leading-relaxed">
+          Một tài khoản phụ huynh quản lý nhiều hồ sơ con độc lập. Không chụp màn hình, không theo dõi lén — xây dựng thói quen số lành mạnh cùng nhau.
+        </p>
+
+        <div class="mt-7 space-y-3.5">
+          <div class="flex items-start gap-3 p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0">
+              <i data-lucide="shield-check" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <p class="text-xs font-bold text-white">Công khai tuyệt đối trên máy con</p>
+              <p class="text-xs text-slate-400 mt-0.5">Con xem được chính báo cáo thời lượng và lý do khi trang web bị chặn.</p>
+            </div>
+          </div>
+          <div class="flex items-start gap-3 p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
+            <div class="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-300 flex items-center justify-center shrink-0">
+              <i data-lucide="users" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <p class="text-xs font-bold text-white">Đa hồ sơ theo độ tuổi</p>
+              <p class="text-xs text-slate-400 mt-0.5">Lộ trình nới dần từ 6–14 tuổi: Chặt chẽ → Cân bằng → Tự chủ.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-8 pt-5 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          DNS Proxy 127.0.0.1:53 · TLS Pinning
+        </span>
+        <span class="font-mono text-slate-500">v2.4</span>
+      </div>
+    </section>
+
+    <!-- Right Auth Card -->
+    <section class="lg:col-span-7 pro-card rounded-[28px] p-7 sm:p-10 flex flex-col justify-between reveal-item reveal-delay-1">
+      <div>
+        <!-- Auth Mode Switcher -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-7">
+          <div class="pill-track" data-pill-track id="auth-mode-track">
+            <div class="pill-indicator"></div>
+            <button type="button" onclick="switchAuthMode('login', this)" data-pill-active="true"
+              class="pill-item px-4 py-1.5 text-sm font-semibold text-slate-900">
+              Đăng nhập
+            </button>
+            <button type="button" onclick="switchAuthMode('register', this)" data-pill-active="false"
+              class="pill-item px-4 py-1.5 text-sm font-semibold text-slate-500">
+              Đăng ký gia đình
+            </button>
+          </div>
+
+          <span class="tinted-indigo px-3 py-1 rounded-full text-xs font-semibold">
+            Mã gia đình: <span class="font-mono">{{ demo_family_code | default('OP-8492') }}</span>
+          </span>
+        </div>
+
+        {% if error %}
+        <div class="mb-5 p-3.5 rounded-2xl tinted-rose text-xs font-semibold flex items-center gap-2">
+          <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
+          <span>{{ error }}</span>
+        </div>
+        {% endif %}
+
+        <!-- LOGIN PANEL -->
+        <div id="panel-login">
+          <!-- Sub-role Switch: Parent vs Child -->
+          <div class="grid grid-cols-2 gap-2.5 p-1.5 rounded-2xl bg-slate-100/80 border border-slate-200/70 mb-6">
+            <button type="button" id="btn-role-parent" onclick="switchLoginRole('parent')"
+              class="flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-white text-slate-900 shadow-sm transition-all">
+              <i data-lucide="user-check" class="w-4 h-4 text-indigo-600"></i>
+              Phụ huynh
+            </button>
+            <button type="button" id="btn-role-child" onclick="switchLoginRole('child')"
+              class="flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-slate-500 hover:text-slate-900 transition-all">
+              <i data-lucide="sparkles" class="w-4 h-4 text-emerald-600"></i>
+              Thiết bị của con
+            </button>
+          </div>
+
+          <!-- Parent Login Form -->
+          <form id="form-parent-login" action="/auth/login/parent" method="POST" class="space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Email phụ huynh</label>
+              <input type="email" name="email" required value="parent@openpact.app"
+                class="w-full px-4 py-3 rounded-2xl bg-white/90 border border-slate-200 text-sm font-medium focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all" />
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="text-xs font-bold text-slate-700">Mật khẩu</label>
+                <button type="button" onclick="window.showToast('Khôi phục mật khẩu', 'Liên kết đặt lại đã gửi về email phụ huynh.', 'info')"
+                  class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">Quên mật khẩu?</button>
+              </div>
+              <input type="password" name="password" required value="OpenPact@2026"
+                class="w-full px-4 py-3 rounded-2xl bg-white/90 border border-slate-200 text-sm font-medium focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all" />
+            </div>
+            <button type="submit" class="pro-btn pro-btn-primary w-full py-3.5 text-sm mt-2">
+              <i data-lucide="log-in" class="w-4 h-4"></i>
+              Vào không gian Phụ huynh
+            </button>
+          </form>
+
+          <!-- Child Login Form (Pairing Code + 4-digit PIN) -->
+          <form id="form-child-login" action="/auth/login/child" method="POST" class="space-y-5 hidden">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+            <input type="hidden" name="pin" id="child-pin-hidden" value="1234" />
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Mã ghép nối gia đình</label>
+              <input type="text" name="pairing_code" required value="{{ demo_family_code | default('OP-8492') }}" placeholder="VD: OP-8492"
+                class="w-full px-4 py-3 rounded-2xl bg-white/90 border border-slate-200 text-sm font-mono font-bold uppercase tracking-wider focus:outline-none focus:ring-4 focus:ring-emerald-500/15 focus:border-emerald-500 transition-all" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-2">Mã PIN 4 số của con</label>
+              <div class="flex items-center gap-3">
+                <input type="text" inputmode="numeric" maxlength="1" class="pin-box" value="1" aria-label="PIN 1" />
+                <input type="text" inputmode="numeric" maxlength="1" class="pin-box" value="2" aria-label="PIN 2" />
+                <input type="text" inputmode="numeric" maxlength="1" class="pin-box" value="3" aria-label="PIN 3" />
+                <input type="text" inputmode="numeric" maxlength="1" class="pin-box" value="4" aria-label="PIN 4" />
+              </div>
+              <p class="text-[11px] text-slate-500 mt-2">
+                Gợi ý Demo: Minh Khôi (<span class="font-mono font-semibold">1234</span>) · Gia Hân (<span class="font-mono font-semibold">2468</span>) · Quốc Bảo (<span class="font-mono font-semibold">5678</span>)
+              </p>
+            </div>
+            <button type="submit" class="pro-btn pro-btn-accent w-full py-3.5 text-sm">
+              <i data-lucide="rocket" class="w-4 h-4"></i>
+              Mở không gian của con
+            </button>
+          </form>
+        </div>
+
+        <!-- REGISTER PANEL -->
+        <div id="panel-register" class="hidden">
+          <form action="/auth/register" method="POST" class="space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên phụ huynh</label>
+                <input type="text" name="parent_name" required placeholder="VD: Anh Minh / Chị Lan"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Email</label>
+                <input type="email" name="email" required placeholder="ban@example.com"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Mật khẩu</label>
+              <input type="password" id="reg-password" name="password" required placeholder="Tối thiểu 8 ký tự"
+                class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
+              <div class="flex items-center gap-1.5 mt-2">
+                <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
+                <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
+                <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
+                <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
+              </div>
+              <p id="pwd-strength-text" class="text-[11px] text-slate-500 mt-1">Nhập tối thiểu 8 ký tự</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-slate-200/70">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên con đầu tiên</label>
+                <input type="text" name="child_name" required placeholder="VD: Bé An"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Độ tuổi (tự gợi ý quy tắc)</label>
+                <input type="number" name="child_age" min="6" max="17" value="10" required
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
+              </div>
+            </div>
+
+            <button type="submit" class="pro-btn pro-btn-primary w-full py-3.5 text-sm">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              Khởi tạo gia đình & Sinh mã ghép nối
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- 1-Click Demo Quick Access -->
+      <div class="mt-7 pt-5 border-t border-slate-200/70">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">Trải nghiệm nhanh (Demo 1-Click)</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <a href="/auth/demo/parent" class="pro-btn pro-btn-ghost py-2 px-3 text-xs">
+            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+            Phụ huynh · 3 con
+          </a>
+          <a href="/auth/demo/child/khoi" class="pro-btn pro-btn-ghost py-2 px-3 text-xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            Minh Khôi · 11t
+          </a>
+          <a href="/auth/demo/child/han" class="pro-btn pro-btn-ghost py-2 px-3 text-xs">
+            <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+            Gia Hân · 8t
+          </a>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function switchAuthMode(mode, btn) {
+    const track = document.getElementById("auth-mode-track");
+    track.querySelectorAll(".pill-item").forEach((b) => {
+      const active = b === btn;
+      b.setAttribute("data-pill-active", String(active));
+      b.classList.toggle("text-slate-900", active);
+      b.classList.toggle("text-slate-500", !active);
+    });
+    document.getElementById("panel-login").classList.toggle("hidden", mode !== "login");
+    document.getElementById("panel-register").classList.toggle("hidden", mode !== "register");
+    window.updateAllPills();
+  }
+
+  function switchLoginRole(role) {
+    const isParent = role === "parent";
+    document.getElementById("form-parent-login").classList.toggle("hidden", !isParent);
+    document.getElementById("form-child-login").classList.toggle("hidden", isParent);
+
+    const bp = document.getElementById("btn-role-parent");
+    const bc = document.getElementById("btn-role-child");
+    bp.className = isParent
+      ? "flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-white text-slate-900 shadow-sm transition-all"
+      : "flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-slate-500 hover:text-slate-900 transition-all";
+    bc.className = !isParent
+      ? "flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-white text-slate-900 shadow-sm transition-all"
+      : "flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-slate-500 hover:text-slate-900 transition-all";
+  }
+</script>
+{% endblock %}

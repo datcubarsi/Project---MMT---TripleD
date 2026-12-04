@@ -1,0 +1,40 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 mb-6 reveal-item">
+  <div class="glass-nav rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <!-- All Family Overview Pill -->
+      <a href="/parent/overview"
+         class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all {{ 'bg-slate-900 text-white shadow-sm' if not selected_child and active_tab == 'overview' else 'text-slate-600 hover:bg-white/80 hover:text-slate-900' }}">
+        <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+        Tổng quan cả nhà
+        <span class="px-1.5 py-0.5 rounded-md text-[10px] {{ 'bg-white/15 text-white' if not selected_child and active_tab == 'overview' else 'bg-slate-200/70 text-slate-600' }} tabular-nums">
+          {{ family.children | length }}
+        </span>
+      </a>
+
+      <span class="h-5 w-px bg-slate-200 mx-1 hidden sm:inline-block"></span>
+
+      <!-- Individual Child Pills -->
+      {% for child in family.children %}
+      {% set is_curr = selected_child and selected_child.id == child.id %}
+      <a href="/parent/{{ active_tab }}?child_id={{ child.id }}"
+         class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all {{ 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-900/10' if is_curr else 'text-slate-600 hover:bg-white/70 hover:text-slate-900' }}">
+        <span class="relative flex items-center justify-center w-6 h-6 rounded-lg text-[10px] font-bold text-white" style="background: {{ child.color }};">
+          {{ child.initials }}
+          <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white {{ 'bg-emerald-400' if child.online else 'bg-slate-300' }}"></span>
+        </span>
+        <span>{{ child.name }}</span>
+        <span class="text-[11px] text-slate-400 tabular-nums">{{ child.age }}t</span>
+        {% if child.pending_count > 0 %}
+        <span class="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">{{ child.pending_count }}</span>
+        {% endif %}
+      </a>
+      {% endfor %}
+    </div>
+
+    <button type="button" onclick="openModal('modal-add-child')"
+      class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs rounded-xl">
+      <i data-lucide="user-plus" class="w-3.5 h-3.5 text-indigo-600"></i>
+      Thêm hồ sơ con
+    </button>
+  </div>
+</div>

@@ -1,0 +1,68 @@
+{% extends "parent/base_parent.html" %}
+{% block title %}Thỏa ước gia đình — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = selected_child %}
+<div class="space-y-6">
+  <div class="reveal-item">
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Hồ sơ & Lộ trình tự chủ</span>
+    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Thỏa ước số cùng {{ c.name }}</h1>
+    <p class="text-xs text-slate-500 mt-1">Phần mềm là "giàn giáo tạm thời" — nới dần quyền kiểm soát khi con trưởng thành để hướng tới tự điều chỉnh.</p>
+  </div>
+
+  <!-- 3 Age Autonomy Presets -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5 reveal-item reveal-delay-1">
+    {% set stages = [
+      ('strict', '6–8 tuổi', 'Chặt chẽ', ['Chỉ ứng dụng học tập', 'Không game trên máy', 'Web allowlist cơ bản', '60–90 phút / ngày']),
+      ('balanced', '9–11 tuổi', 'Cân bằng', ['Học tập + giải trí có hạn', 'Game cuối tuần T7–CN', 'Lọc web theo danh mục', '2 giờ / ngày']),
+      ('guided', '12–14 tuổi', 'Nới dần', ['Tự quản phần lớn thời gian', 'Chỉ chặn nội dung độc hại', 'Báo cáo cùng xem định kỳ', 'Thỏa thuận thời gian linh hoạt'])
+    ] %}
+    {% for key, ages, title, bullets in stages %}
+    {% set active = c.preset == key %}
+    <div class="pro-card rounded-3xl p-6 flex flex-col justify-between {{ 'ring-2 ring-indigo-600' if active else '' }}">
+      <div>
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-500">{{ ages }}</span>
+          {% if active %}<span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Đang áp dụng</span>{% endif %}
+        </div>
+        <h2 class="text-xl font-extrabold text-slate-900 mt-1">{{ title }}</h2>
+        <ul class="mt-4 space-y-2 text-xs text-slate-600">
+          {% for b in bullets %}
+          <li class="flex items-center gap-2">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+            <span>{{ b }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      <button type="button" onclick="applyAgePreset('{{ c.id }}', '{{ key }}')"
+        class="pro-btn {{ 'pro-btn-primary' if active else 'pro-btn-ghost' }} w-full py-2.5 text-xs mt-5">
+        {{ 'Đang dùng gói này' if active else 'Áp dụng gói ' ~ title }}
+      </button>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Consent & Device Pairing Card -->
+  <section class="pro-card rounded-3xl p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5 reveal-item reveal-delay-2">
+    <div class="space-y-1.5">
+      <div class="inline-flex items-center gap-2 text-emerald-700 font-bold text-sm">
+        <i data-lucide="handshake" class="w-5 h-5"></i>
+        Đồng thuận song phương đã ghi nhận
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed max-w-2xl">
+        {{ c.name }} đã được giải thích rõ phần mềm làm gì và đồng ý vào ngày <strong>{{ c.consent_date }}</strong>.
+        Mã ghép nối gia đình: <span class="font-mono font-bold text-indigo-700">{{ family.pairing_code }}</span> · PIN đăng nhập của {{ c.name }}: <span class="font-mono font-bold text-slate-900">{{ c.pin }}</span>.
+      </p>
+    </div>
+
+    {% if family.children | length > 1 %}
+    <button type="button" onclick="deleteChildProfile('{{ c.id }}', '{{ c.name }}')"
+      class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs text-rose-600 hover:bg-rose-50 shrink-0">
+      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+      Xóa hồ sơ này
+    </button>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

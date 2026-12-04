@@ -1,0 +1,64 @@
+{% extends "child/base_child.html" %}
+{% block title %}Minh bạch dữ liệu — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = current_child %}
+<div class="space-y-6">
+  <div class="reveal-item">
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Quyền được biết của cậu</span>
+    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Phần mềm OpenPact làm gì & KHÔNG làm gì?</h1>
+    <p class="text-xs text-slate-500 mt-1">Cậu luôn có quyền kiểm tra mọi dữ liệu đang được ghi nhận trên máy tính này.</p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-5 reveal-item reveal-delay-1">
+    <!-- What it DOES -->
+    <section class="pro-card rounded-3xl p-6">
+      <div class="flex items-center gap-2.5 text-emerald-700 font-extrabold text-sm mb-4">
+        <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+        Những gì OpenPact ghi nhận
+      </div>
+      <ul class="space-y-3 text-xs text-slate-700">
+        <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
+          <strong>Tổng thời lượng dùng ứng dụng:</strong> Chỉ đếm số phút tổng hợp để áp hạn mức đã thỏa thuận.
+        </li>
+        <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
+          <strong>Lọc tên miền ở tầng DNS (127.0.0.1:53):</strong> Chặn danh mục độc hại và hiện trang giải thích lý do.
+        </li>
+        <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
+          <strong>Thông báo công khai:</strong> Mọi lệnh từ Bố/Mẹ đều hiện rõ ràng trên màn hình của cậu.
+        </li>
+      </ul>
+    </section>
+
+    <!-- What it NEVER does -->
+    <section class="pro-card rounded-3xl p-6">
+      <div class="flex items-center gap-2.5 text-rose-700 font-extrabold text-sm mb-4">
+        <i data-lucide="shield-off" class="w-5 h-5"></i>
+        Những gì OpenPact TUYỆT ĐỐI KHÔNG làm
+      </div>
+      <ul class="space-y-3 text-xs text-slate-700">
+        <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
+          <strong>Không chụp màn hình, không bật webcam/micro:</strong> Không ghi hình hay quay lén thao tác của cậu.
+        </li>
+        <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
+          <strong>Không keylogger, không đọc tin nhắn:</strong> Không lưu nội dung cậu gõ hay trò chuyện với bạn bè.
+        </li>
+        <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
+          <strong>Không giải mã HTTPS & Tự xóa sau 90 ngày:</strong> Chỉ lưu con số tổng hợp tối thiểu.
+        </li>
+      </ul>
+    </section>
+  </div>
+
+  <!-- Agreement & Preview -->
+  <section class="pro-card rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 reveal-item reveal-delay-2">
+    <div>
+      <p class="text-sm font-extrabold text-slate-900">Bản đồng thuận ngày {{ c.consent_date }}</p>
+      <p class="text-xs text-slate-500 mt-0.5">Thiết bị: {{ c.device_name }} · Gói hiện tại: <strong>{{ c.preset_label }}</strong> · Biểu tượng Tray công khai đang chạy.</p>
+    </div>
+    <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs shrink-0">
+      Xem mẫu trang chặn giáo dục
+    </button>
+  </section>
+</div>
+{% endblock %}

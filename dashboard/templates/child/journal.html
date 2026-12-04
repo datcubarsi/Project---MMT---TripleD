@@ -1,0 +1,49 @@
+{% extends "child/base_child.html" %}
+{% block title %}Nhật ký của tớ — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = current_child %}
+<div class="space-y-6">
+  <!-- Self Reflection Form -->
+  <section class="pro-card rounded-3xl p-6 sm:p-7 reveal-item">
+    <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Tự suy ngẫm hằng ngày</span>
+    <h1 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hôm nay cậu thấy mình dùng máy thế nào?</h1>
+    <p class="text-xs text-slate-500 mt-1">Ghi chú ngắn này giúp cậu tự theo dõi thói quen và chia sẻ thẳng thắn với Bố/Mẹ.</p>
+
+    <form action="/child/reflection" method="POST" class="mt-5 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+      <div class="flex flex-wrap gap-2">
+        {% for mood in ['Tập trung tốt', 'Cân bằng', 'Hơi mất tập trung', 'Cần nghỉ mắt'] %}
+        <label class="cursor-pointer">
+          <input type="radio" name="mood" value="{{ mood }}" class="sr-only peer" {% if c.reflection and c.reflection.mood == mood %}checked{% elif loop.first and not c.reflection %}checked{% endif %} />
+          <span class="inline-block px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white/80 text-slate-600 peer-checked:bg-slate-900 peer-checked:text-white peer-checked:border-slate-900 transition-all">
+            {{ mood }}
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+
+      <textarea name="note" rows="2" required placeholder="Hôm nay tớ đã làm xong bài Toán và xem 1 video khoa học..."
+        class="w-full px-4 py-3 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-emerald-500/15">{{ c.reflection.note if c.reflection else '' }}</textarea>
+
+      <button type="submit" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs">Lưu nhật ký hôm nay</button>
+    </form>
+  </section>
+
+  <!-- Symmetrical Weekly Stats -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
+    <h2 class="text-base font-extrabold text-slate-900 mb-4">Thống kê tuần này của tớ (giống hệt màn hình Bố/Mẹ)</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {% for g in c.category_split %}
+      <div class="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/70">
+        <p class="text-xs font-bold text-slate-500">{{ g.label }}</p>
+        <p class="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{{ g.pct }}%</p>
+        <div class="mt-2.5 h-2 rounded-full bg-slate-200 overflow-hidden">
+          <div class="h-full rounded-full {{ g.color_class }}" style="width: {{ g.pct }}%;"></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

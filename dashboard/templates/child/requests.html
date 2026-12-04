@@ -1,0 +1,63 @@
+{% extends "child/base_child.html" %}
+{% block title %}Xin thêm giờ & Thương lượng — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = current_child %}
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- Request Form -->
+  <section class="lg:col-span-5 pro-card rounded-3xl p-6 sm:p-7 reveal-item">
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Đối thoại cởi mở</span>
+    <h1 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Gửi đề xuất tới Bố/Mẹ</h1>
+    <p class="text-xs text-slate-500 mt-1">Nêu rõ lý do giúp Bố/Mẹ hiểu nhu cầu học tập hoặc giải trí của cậu nhé.</p>
+
+    <form action="/child/requests/create" method="POST" class="mt-5 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Cậu muốn xin gì?</label>
+        <select name="title" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-4 focus:ring-indigo-500/15">
+          <option value="Xin thêm 15 phút">Xin thêm 15 phút dùng máy</option>
+          <option value="Xin thêm 30 phút">Xin thêm 30 phút làm bài tập</option>
+          <option value="Xin mở Game xếp hình">Xin mở tạm "Game xếp hình"</option>
+          <option value="Xin mở trang web học tập">Xin mở ngoại lệ trang web tài liệu</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Lý do của cậu</label>
+        <textarea name="reason" rows="3" required placeholder="VD: Con cần hoàn thành slide thuyết trình môn Khoa học..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15"></textarea>
+      </div>
+      <button type="submit" class="pro-btn pro-btn-primary w-full py-3 text-xs">
+        <i data-lucide="send" class="w-3.5 h-3.5"></i>
+        Gửi lời nhắn tới Bố/Mẹ
+      </button>
+    </form>
+  </section>
+
+  <!-- Request History -->
+  <section class="lg:col-span-7 pro-card rounded-3xl p-6 sm:p-7 reveal-item reveal-delay-1">
+    <h2 class="text-base font-extrabold text-slate-900 mb-4">Lịch sử thương lượng của cậu</h2>
+    {% if c.requests %}
+    <div class="space-y-3">
+      {% for req in c.requests %}
+      <div class="p-4 rounded-2xl bg-white/80 border border-slate-200/80">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-sm font-bold text-slate-900">{{ req.title }}</p>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-amber' if req.status == 'pending' else ('tinted-emerald' if req.status == 'approved' else 'tinted-rose') }}">
+            {{ 'Đang chờ duyệt' if req.status == 'pending' else ('Bố/Mẹ đã duyệt' if req.status == 'approved' else 'Chưa đồng ý') }}
+          </span>
+        </div>
+        <p class="text-xs text-slate-600 mt-1">"{{ req.reason }}"</p>
+        {% if req.parent_note %}
+        <div class="mt-2.5 p-2.5 rounded-xl bg-indigo-50/80 text-xs text-indigo-900">
+          <strong>Lời nhắn của Bố/Mẹ:</strong> {{ req.parent_note }}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-xs text-slate-500">Cậu chưa gửi yêu cầu nào hôm nay.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

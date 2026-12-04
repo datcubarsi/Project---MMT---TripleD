@@ -1,0 +1,81 @@
+{% extends "parent/base_parent.html" %}
+{% block title %}Báo cáo chung — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = selected_child %}
+<div class="space-y-6">
+  <div class="reveal-item">
+    <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng</span>
+    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Báo cáo tuần của {{ c.name }}</h1>
+    <p class="text-xs text-slate-500 mt-1">{{ c.name }} cũng xem được chính xác các số liệu tổng hợp này để tự nhìn lại. Không lưu ảnh màn hình, tự xóa sau 90 ngày.</p>
+  </div>
+
+  <!-- 7-Day Stacked Bar Chart -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-6">
+      <h2 class="text-base font-extrabold text-slate-900">Thời gian dùng máy 7 ngày qua</h2>
+      <div class="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>Học tập</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span>Trình duyệt</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-400"></span>Giải trí / Game</span>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-7 gap-3 items-end h-52 pt-4">
+      {% for day in c.weekly_bars %}
+      <div class="flex flex-col items-center gap-2 h-full justify-end">
+        <span class="text-[11px] font-bold text-slate-600 tabular-nums">{{ day.total_label }}</span>
+        <div class="w-full max-w-[42px] rounded-xl overflow-hidden bg-slate-100 flex flex-col-reverse" style="height: {{ day.height_pct }}%;">
+          <div class="bg-emerald-500" style="height: {{ day.study_pct }}%;"></div>
+          <div class="bg-indigo-500" style="height: {{ day.web_pct }}%;"></div>
+          <div class="bg-amber-400" style="height: {{ day.fun_pct }}%;"></div>
+        </div>
+        <span class="text-xs font-bold text-slate-500">{{ day.day }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 reveal-item reveal-delay-2">
+    <!-- Top Apps -->
+    <section class="pro-card rounded-3xl p-6">
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top ứng dụng tuần này</h2>
+      <div class="space-y-3">
+        {% for item in c.top_apps %}
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50/90 border border-slate-200/70">
+          <div>
+            <p class="text-sm font-bold text-slate-900">{{ item.name }}</p>
+            <p class="text-[11px] text-slate-500">{{ item.category }}</p>
+          </div>
+          <span class="text-sm font-extrabold text-slate-900 tabular-nums">{{ item.duration }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- Distribution -->
+    <section class="pro-card rounded-3xl p-6 flex flex-col justify-between">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900 mb-4">Phân bổ theo nhóm</h2>
+        <div class="space-y-4">
+          {% for g in c.category_split %}
+          <div>
+            <div class="flex justify-between text-xs font-bold mb-1.5">
+              <span class="text-slate-700">{{ g.label }}</span>
+              <span class="text-slate-900 tabular-nums">{{ g.pct }}%</span>
+            </div>
+            <div class="h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
+              <div class="h-full rounded-full {{ g.color_class }}" style="width: {{ g.pct }}%;"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="mt-6 p-3.5 rounded-2xl tinted-indigo text-xs leading-relaxed">
+        <strong>Cam kết quyền riêng tư:</strong> Chỉ thống kê tổng thời lượng. Không chụp ảnh màn hình, không đọc tin nhắn hay lịch sử từng URL.
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

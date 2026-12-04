@@ -1,0 +1,301 @@
+{% extends "parent/base_parent.html" %}
+{% block title %}Nhịp hôm nay — OpenPact Phụ huynh{% endblock %}
+
+{% block content %}
+{% if not selected_child %}
+<!-- ==================== FAMILY-WIDE OVERVIEW ==================== -->
+<div class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
+    <div>
+      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Tổng quan cả nhà</span>
+      <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight-pro text-slate-900 mt-2">
+        Nhịp số gia đình hôm nay
+      </h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Theo dõi song song {{ family.children | length }} hồ sơ con. Mọi hành động đều công khai, không giám sát lén.
+      </p>
+    </div>
+    <button type="button" onclick="openModal('modal-add-child')" class="pro-btn pro-btn-primary px-4 py-2.5 text-xs">
+      <i data-lucide="plus" class="w-4 h-4"></i>
+      Thêm hồ sơ con
+    </button>
+  </div>
+
+  <!-- Children Bento Cards -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5 reveal-item reveal-delay-1">
+    {% for c in family.children %}
+    {% set pct = ((c.used_today_min / c.daily_limit_min) * 100) | round | int %}
+    {% set pct = 100 if pct > 100 else pct %}
+    <div class="pro-card rounded-3xl p-6 flex flex-col justify-between">
+      <div>
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl text-white font-extrabold flex items-center justify-center shadow-sm" style="background: {{ c.color }};">
+              {{ c.initials }}
+            </div>
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">{{ c.name }}</h2>
+              <p class="text-xs text-slate-500">{{ c.age }} tuổi · {{ c.device_name }}</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-emerald' if c.online else 'tinted-slate' }}">
+            {{ 'Online' if c.online else 'Offline' }}
+          </span>
+        </div>
+
+        <div class="mt-5">
+          <div class="flex items-baseline justify-between text-xs mb-1.5">
+            <span class="text-slate-500 font-medium">Thời lượng hôm nay</span>
+            <span class="font-bold text-slate-900 tabular-nums">{{ c.used_today_str }} / {{ c.daily_limit_str }}</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-200/80 overflow-hidden">
+            <div class="h-full rounded-full transition-all" style="width: {{ pct }}%; background: {{ c.color }};"></div>
+          </div>
+        </div>
+
+        <div class="mt-4 flex flex-wrap gap-1.5">
+          <span class="tinted-indigo px-2.5 py-1 rounded-lg text-[11px] font-semibold">Gói {{ c.preset_label }}</span>
+          <span class="tinted-slate px-2.5 py-1 rounded-lg text-[11px] font-mono">PIN {{ c.pin }}</span>
+          {% if c.pending_count > 0 %}
+          <span class="tinted-rose px-2.5 py-1 rounded-lg text-[11px] font-bold">{{ c.pending_count }} yêu cầu chờ</span>
+          {% endif %}
+        </div>
+
+        {% if c.reflection %}
+        <div class="mt-4 p-3 rounded-2xl bg-slate-50/90 border border-slate-200/70">
+          <p class="text-[11px] font-bold text-slate-500">Tự suy ngẫm của con · {{ c.reflection.mood }}</p>
+          <p class="text-xs text-slate-700 mt-0.5 line-clamp-2">"{{ c.reflection.note }}"</p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="mt-5 pt-4 border-t border-slate-200/70 flex items-center justify-between">
+        <a href="/parent/overview?child_id={{ c.id }}" class="text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1">
+          Mở chi tiết <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+        </a>
+        <a href="/parent/rules?child_id={{ c.id }}" class="text-xs font-semibold text-slate-500 hover:text-slate-900">Quy tắc</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Unified Family Request Inbox -->
+  <section class="pro-card rounded-3xl p-6 sm:p-7 reveal-item reveal-delay-2">
+    <div class="flex items-center justify-between mb-5">
+      <div>
+        <h2 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Hộp thư thương lượng cả nhà</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Mọi yêu cầu xin thêm giờ hoặc mở app từ tất cả các con đều gom tại đây.</p>
+      </div>
+      <span class="tinted-rose px-3 py-1 rounded-full text-xs font-bold tabular-nums">{{ total_pending_requests }} đang chờ</span>
+    </div>
+
+    {% if pending_requests %}
+    <div class="space-y-3">
+      {% for req in pending_requests %}
+      <div class="p-4 rounded-2xl bg-white/80 border border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-start gap-3.5">
+          <div class="w-10 h-10 rounded-xl text-white font-bold flex items-center justify-center shrink-0" style="background: {{ req.child_color }};">
+            {{ req.child_initials }}
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-bold text-slate-900">{{ req.child_name }}</span>
+              <span class="tinted-amber px-2 py-0.5 rounded-md text-[11px] font-bold">{{ req.title }}</span>
+              <span class="text-[11px] text-slate-400">{{ req.created_at }}</span>
+            </div>
+            <p class="text-xs text-slate-600 mt-1">"{{ req.reason }}"</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="text" id="reply-note-{{ req.id }}" placeholder="Lời nhắn cổ vũ cho con..."
+            class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white w-48 focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+          <button type="button" onclick="handleRequestDecision('{{ req.id }}', 'approved')" class="pro-btn pro-btn-accent px-3.5 py-2 text-xs">Duyệt</button>
+          <button type="button" onclick="handleRequestDecision('{{ req.id }}', 'rejected')" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">Từ chối</button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="py-8 text-center text-sm text-slate-500">Không có yêu cầu nào đang chờ duyệt. Cả nhà đang giữ nhịp rất tốt!</div>
+    {% endif %}
+  </section>
+</div>
+
+{% else %}
+<!-- ==================== SINGLE CHILD OVERVIEW ==================== -->
+{% set c = selected_child %}
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
+    <div class="flex items-center gap-3.5">
+      <div class="w-12 h-12 rounded-2xl text-white font-extrabold text-lg flex items-center justify-center shadow-md" style="background: {{ c.color }};">
+        {{ c.initials }}
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900">{{ c.name }}</h1>
+          <span class="tinted-emerald px-2.5 py-0.5 rounded-full text-[11px] font-bold">{{ 'Đang online' if c.online else 'Offline' }}</span>
+        </div>
+        <p class="text-xs text-slate-500 mt-0.5">{{ c.age }} tuổi · {{ c.device_name }} · Phần mềm chạy công khai trên khay hệ thống</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <a href="/auth/demo/child/{{ c.id }}" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">
+        <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+        Xem màn hình của {{ c.name }}
+      </a>
+    </div>
+  </div>
+
+  <!-- 3 KPI Cards -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5 reveal-item reveal-delay-1">
+    <div class="pro-card rounded-3xl p-6">
+      <p class="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+        <i data-lucide="clock" class="w-3.5 h-3.5 text-indigo-500"></i> Thời gian dùng máy hôm nay
+      </p>
+      <div class="mt-2.5 flex items-baseline gap-2">
+        <span class="text-3xl font-extrabold tracking-tight-pro text-slate-900 tabular-nums">{{ c.used_today_str }}</span>
+        <span class="text-xs font-semibold text-slate-400 tabular-nums">/ {{ c.daily_limit_str }}</span>
+      </div>
+      {% set pct = ((c.used_today_min / c.daily_limit_min) * 100) | round | int %}
+      <div class="mt-4 h-2 rounded-full bg-slate-200/80 overflow-hidden">
+        <div class="h-full rounded-full" style="width: {{ 100 if pct > 100 else pct }}%; background: {{ c.color }};"></div>
+      </div>
+    </div>
+
+    <div class="pro-card rounded-3xl p-6">
+      <p class="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+        <i data-lucide="gamepad-2" class="w-3.5 h-3.5 text-amber-500"></i> Giải trí còn lại hôm nay
+      </p>
+      <div class="mt-2.5 flex items-baseline gap-2">
+        <span class="text-3xl font-extrabold tracking-tight-pro text-slate-900 tabular-nums">{{ c.entertainment_left_min }}p</span>
+        <span class="text-xs font-semibold text-slate-400 tabular-nums">/ {{ c.entertainment_limit_min }}p</span>
+      </div>
+      <p class="mt-3 text-xs text-slate-500">Tự động nhắc nhẹ trước khi hết giờ 5 phút.</p>
+    </div>
+
+    <div class="pro-card rounded-3xl p-6">
+      <p class="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+        <i data-lucide="message-circle-heart" class="w-3.5 h-3.5 text-rose-500"></i> Yêu cầu đang chờ duyệt
+      </p>
+      <div class="mt-2.5 flex items-baseline gap-2">
+        <span class="text-3xl font-extrabold tracking-tight-pro text-slate-900 tabular-nums">{{ c.pending_count }}</span>
+        <span class="text-xs font-semibold text-slate-400">thương lượng mới</span>
+      </div>
+      <p class="mt-3 text-xs text-slate-500">Đối thoại thay vì cấm đoán đột ngột.</p>
+    </div>
+  </div>
+
+  <!-- 24h Digital Rhythm + Remote Public Actions -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 reveal-item reveal-delay-2">
+    <!-- Rhythm & Requests -->
+    <div class="lg:col-span-7 space-y-5">
+      <div class="pro-card rounded-3xl p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-base font-extrabold text-slate-900">Khung giờ & Nhịp số hôm nay</h2>
+          <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Gói {{ c.preset_label }}</span>
+        </div>
+        <div class="space-y-3">
+          {% for slot in c.schedules %}
+          <div class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50/90 border border-slate-200/70">
+            <div>
+              <p class="text-sm font-bold text-slate-900">{{ slot.label }}</p>
+              <p class="text-xs text-slate-500 tabular-nums">{{ slot.window }}</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-emerald' if slot.status == 'Đang mở' else ('tinted-amber' if 'Còn' in slot.status else 'tinted-slate') }}">
+              {{ slot.status }}
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Child's Requests -->
+      <div class="pro-card rounded-3xl p-6">
+        <h2 class="text-base font-extrabold text-slate-900 mb-4">Yêu cầu từ {{ c.name }}</h2>
+        {% if c.requests %}
+        <div class="space-y-3">
+          {% for req in c.requests %}
+          <div class="p-4 rounded-2xl bg-white/80 border border-slate-200/80 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <p class="text-sm font-bold text-slate-900">{{ req.title }}</p>
+                <p class="text-xs text-slate-600 mt-0.5">"{{ req.reason }}"</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-amber' if req.status == 'pending' else ('tinted-emerald' if req.status == 'approved' else 'tinted-rose') }}">
+                {{ 'Chờ duyệt' if req.status == 'pending' else ('Đã duyệt' if req.status == 'approved' else 'Từ chối') }}
+              </span>
+            </div>
+            {% if req.status == 'pending' %}
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <input type="text" id="reply-note-{{ req.id }}" placeholder="Nhắn lại cho con..."
+                class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-slate-200 text-xs" />
+              <button type="button" onclick="handleRequestDecision('{{ req.id }}', 'approved')" class="pro-btn pro-btn-accent px-3.5 py-1.5 text-xs">Duyệt</button>
+              <button type="button" onclick="handleRequestDecision('{{ req.id }}', 'rejected')" class="pro-btn pro-btn-ghost px-3.5 py-1.5 text-xs">Từ chối</button>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-500">Chưa có yêu cầu nào hôm nay.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Remote Public Actions + Child Reflection -->
+    <div class="lg:col-span-5 space-y-5">
+      <div class="pro-card rounded-3xl p-6">
+        <h2 class="text-base font-extrabold text-slate-900">Điều khiển từ xa công khai</h2>
+        <p class="text-xs text-slate-500 mt-1">Mọi lệnh đều hiển thị thông báo rõ ràng trên màn hình của con — không điều khiển ẩn.</p>
+
+        <div class="mt-4 space-y-2.5">
+          <button type="button" onclick="sendRemoteCommand('{{ c.id }}', 'break_15', 'Cho nghỉ mắt 15 phút')"
+            class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/20 text-left transition-all">
+            <div>
+              <p class="text-xs font-bold text-emerald-900">Nhắc nghỉ mắt 15 phút</p>
+              <p class="text-[11px] text-emerald-700">Tạm dừng đồng hồ giới hạn để con thư giãn.</p>
+            </div>
+            <i data-lucide="coffee" class="w-4 h-4 text-emerald-700"></i>
+          </button>
+
+          <button type="button" onclick="sendRemoteCommand('{{ c.id }}', 'pause_limit', 'Tạm dừng giới hạn hôm nay')"
+            class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 text-left transition-all">
+            <div>
+              <p class="text-xs font-bold text-amber-900">Tạm dừng giới hạn hôm nay</p>
+              <p class="text-[11px] text-amber-700">Nới rộng khung giờ cho ngày cuối tuần / làm bài tập.</p>
+            </div>
+            <i data-lucide="sparkles" class="w-4 h-4 text-amber-700"></i>
+          </button>
+
+          <button type="button" onclick="sendRemoteCommand('{{ c.id }}', 'lock_now', 'Khóa máy sau 60 giây')"
+            class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-rose-500/10 hover:bg-rose-500/15 border border-rose-500/20 text-left transition-all">
+            <div>
+              <p class="text-xs font-bold text-rose-900">Khóa máy ngay (đếm ngược 60s)</p>
+              <p class="text-[11px] text-rose-700">Cho con đủ thời gian lưu bài đang làm.</p>
+            </div>
+            <i data-lucide="lock" class="w-4 h-4 text-rose-700"></i>
+          </button>
+        </div>
+
+        {% if c.active_remote_notice %}
+        <div class="mt-4 p-3 rounded-2xl bg-slate-900 text-white text-xs flex items-center justify-between">
+          <span>Đang hiển thị: <strong>{{ c.active_remote_notice }}</strong></span>
+          <button type="button" onclick="sendRemoteCommand('{{ c.id }}', 'clear', 'Hủy thông báo')" class="text-indigo-300 hover:underline">Gỡ</button>
+        </div>
+        {% endif %}
+      </div>
+
+      {% if c.reflection %}
+      <div class="pro-card rounded-3xl p-6">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Tự suy ngẫm hôm nay của {{ c.name }}</p>
+        <p class="text-sm font-bold text-slate-900 mt-2">Tâm trạng: {{ c.reflection.mood }}</p>
+        <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">"{{ c.reflection.note }}"</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

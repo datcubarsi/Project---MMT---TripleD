@@ -1,0 +1,96 @@
+{% extends "parent/base_parent.html" %}
+{% block title %}Quy tắc & Lọc web — OpenPact{% endblock %}
+
+{% block content %}
+{% set c = selected_child %}
+<div class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
+    <div>
+      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Quy tắc cho {{ c.name }} ({{ c.age }}t)</span>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Ứng dụng, Ngân sách giờ & Lọc web</h1>
+      <p class="text-xs text-slate-500 mt-1">Ứng dụng được xác thực qua SHA-256 + chữ ký nhà phát hành. Lọc web theo danh mục tên miền, không giải mã HTTPS.</p>
+    </div>
+    <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-4 py-2 text-xs">
+      <i data-lucide="monitor" class="w-3.5 h-3.5 text-amber-600"></i>
+      Xem thử trang chặn của con
+    </button>
+  </div>
+
+  <!-- Daily Screen Time Budget Slider -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">Ngân sách thời gian mỗi ngày</h2>
+        <p class="text-xs text-slate-500">Thay đổi sẽ đồng bộ ngay xuống Agent qua WebSocket (có cache SQLite khi offline).</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="budget-readout" class="text-xl font-extrabold text-indigo-700 tabular-nums">{{ c.daily_limit_str }}</span>
+        <button type="button" onclick="saveDailyBudget('{{ c.id }}')" class="pro-btn pro-btn-primary px-4 py-2 text-xs">Lưu hạn mức</button>
+      </div>
+    </div>
+    <input type="range" id="daily-budget-range" min="45" max="240" step="15" value="{{ c.daily_limit_min }}"
+      oninput="document.getElementById('budget-readout').textContent = Math.floor(this.value/60) + 'g ' + (this.value%60) + 'p'"
+      class="pro-range w-full" />
+    <div class="flex justify-between text-[11px] text-slate-400 font-mono mt-2">
+      <span>45p</span><span>1g 30p</span><span>2g 00p</span><span>3g 00p</span><span>4g 00p</span>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 reveal-item reveal-delay-2">
+    <!-- App Rules -->
+    <section class="lg:col-span-7 pro-card rounded-3xl p-6">
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Quyền chạy ứng dụng & Khung giờ</h2>
+      <div class="space-y-3">
+        {% for app in c.apps %}
+        <div class="p-3.5 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <p class="text-sm font-bold text-slate-900 truncate">{{ app.name }}</p>
+              <span class="tinted-slate px-2 py-0.5 rounded-md text-[10px] font-bold">{{ app.category }}</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5">{{ app.schedule }} · <span class="font-mono text-slate-400">sha256:{{ app.hash_short }}</span></p>
+          </div>
+          <button type="button" class="pro-switch" data-checked="{{ 'true' if app.allowed else 'false' }}"
+            onclick="toggleAppRule(this, '{{ c.id }}', '{{ app.id }}')" aria-label="Bật tắt {{ app.name }}"></button>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- Web Category Filter -->
+    <section class="lg:col-span-5 pro-card rounded-3xl p-6 flex flex-col justify-between">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900 mb-4">Lọc web theo danh mục (DNS)</h2>
+        <div class="space-y-3">
+          {% for f in c.web_filters %}
+          <div class="p-3 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-slate-800">{{ f.name }}</span>
+            <div class="inline-flex p-1 rounded-xl bg-slate-100" data-filter-group>
+              {% for st, lbl, cls in [
+                ('block', 'Chặn', 'bg-rose-600 text-white shadow-sm'),
+                ('limit', 'Hạn chế', 'bg-amber-500 text-white shadow-sm'),
+                ('allow', 'Cho phép', 'bg-emerald-600 text-white shadow-sm')
+              ] %}
+              <button type="button" onclick="setWebFilterState('{{ c.id }}', '{{ f.id }}', '{{ st }}', this)"
+                class="px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all {{ cls if f.state == st else 'text-slate-500 hover:text-slate-900' }}">
+                {{ lbl }}
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="mt-5 pt-4 border-t border-slate-200/80 flex items-center justify-between">
+        <div>
+          <p class="text-xs font-bold text-slate-900">SafeSearch & YouTube Hạn chế</p>
+          <p class="text-[11px] text-slate-500">Ép buộc DNS CNAME an toàn cục bộ.</p>
+        </div>
+        <button type="button" class="pro-switch" data-checked="{{ 'true' if c.safesearch else 'false' }}"
+          onclick="toggleSafeSearch(this, '{{ c.id }}')" aria-label="SafeSearch"></button>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
