@@ -1,0 +1,9 @@
+# 8 miền mạng xã hội - chặn mặc định 6-11 tuổi
+facebook.com
+instagram.com
+tiktok.com
+x.com
+threads.net
+snapchat.com
+reddit.com
+discord.com

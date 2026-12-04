@@ -1,0 +1,11 @@
+# 10 miền mô phỏng cần chặn (RFC 2606)
+sim-restricted-01.example
+sim-restricted-02.example
+sim-restricted-03.example
+sim-restricted-04.example
+sim-restricted-05.example
+sim-gambling-01.example
+sim-gambling-02.example
+sim-gambling-03.example
+sim-violence-01.example
+sim-phishing-01.test

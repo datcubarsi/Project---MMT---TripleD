@@ -1,0 +1,6 @@
+# 5 điểm cuối DoH/canary
+use-application-dns.net
+dns.google
+cloudflare-dns.com
+dns.quad9.net
+doh.opendns.com

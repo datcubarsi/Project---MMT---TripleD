@@ -1,0 +1,21 @@
+# Danh sách tên miền canary và điểm cuối DNS-over-HTTPS (trả NXDOMAIN)
+use-application-dns.net
+mask.icloud.com
+mask-h2.icloud.com
+_dns.resolver.arpa
+dns.google
+dns.google.com
+dns64.dns.google
+cloudflare-dns.com
+mozilla.cloudflare-dns.com
+one.one.one.one
+security.cloudflare-dns.com
+family.cloudflare-dns.com
+dns.quad9.net
+dns9.quad9.net
+doh.opendns.com
+doh.familyshield.opendns.com
+dns.adguard-dns.com
+dns.adguard.com
+dns.nextdns.io
+doh.cleanbrowsing.org

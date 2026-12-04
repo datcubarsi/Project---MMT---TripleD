@@ -1,0 +1,211 @@
+domain,category,default_action_6_11,always_allow,note
+tongdai111.vn,education,allow,true,NT6 - Tổng đài quốc gia bảo vệ trẻ em 111
+treem.gov.vn,education,allow,true,NT6 - Cổng thông tin Cục Trẻ em
+moet.gov.vn,education,allow,true,NT6 - Bộ Giáo dục và Đào tạo
+moh.gov.vn,education,allow,true,NT6 - Bộ Y tế / thông tin khẩn cấp
+chinhphu.vn,education,allow,true,NT6 - Cổng Thông tin điện tử Chính phủ
+hcm.edu.vn,education,allow,true,NT6 - Sở GD&ĐT TP.HCM
+hanoi.edu.vn,education,allow,true,NT6 - Sở GD&ĐT Hà Nội
+danang.edu.vn,education,allow,true,NT6 - Sở GD&ĐT Đà Nẵng
+vnedu.vn,education,allow,true,NT6 - Hệ thống trường học điện tử vnEdu
+smas.edu.vn,education,allow,true,NT6 - Hệ thống quản lý nhà trường SMAS
+vio.edu.vn,education,allow,false,Đấu trường toán học VioEdu
+olm.vn,education,allow,false,Nền tảng học trực tuyến OLM
+hocmai.vn,education,allow,false,Học trực tuyến HOCMAI
+violympic.vn,education,allow,false,Cuộc thi giải toán Violympic
+ioe.vn,education,allow,false,Olympic tiếng Anh trên Internet
+trangnguyen.edu.vn,education,allow,false,Trạng Nguyên Tiếng Việt
+vuihoc.vn,education,allow,false,Học trực tuyến tiểu học Vuihoc
+azota.vn,education,allow,false,Nộp bài tập và kiểm tra trực tuyến
+shub.edu.vn,education,allow,false,Lớp học trực tuyến SHub Classroom
+nxbgd.vn,education,allow,false,Nhà xuất bản Giáo dục Việt Nam
+hoc10.vn,education,allow,false,Sách giáo khoa điện tử Cánh Diều
+k12online.vn,education,allow,false,Hệ thống học và thi K12Online
+vdict.com,education,allow,false,Từ điển trực tuyến VDict
+tratu.soha.vn,education,allow,false,Từ điển trực tuyến Soha
+laban.vn,education,allow,false,Từ điển Laban Dictionary
+tienganh123.com,education,allow,false,Học tiếng Anh trực tuyến
+monkeyjunior.vn,education,allow,false,Học ngoại ngữ cho trẻ em
+loigiaihay.com,education,allow,false,Tài liệu tham khảo bài học
+vietjack.com,education,allow,false,Tài liệu học tập phổ thông
+thuvienquocgia.vn,education,allow,false,Thư viện Quốc gia Việt Nam
+khanacademy.org,education,allow,false,Học trực tuyến Khan Academy
+duolingo.com,education,allow,false,Học ngoại ngữ Duolingo
+wikipedia.org,education,allow,false,Bách khoa toàn thư mở
+wikibooks.org,education,allow,false,Thư viện sách giáo khoa mở
+wiktionary.org,education,allow,false,Từ điển mở Wiktionary
+scratch.mit.edu,education,allow,false,Lập trình kéo thả Scratch cho trẻ
+code.org,education,allow,false,Học khoa học máy tính Code.org
+coursera.org,education,allow,false,Nền tảng khóa học Coursera
+edx.org,education,allow,false,Nền tảng khóa học edX
+quizlet.com,education,allow,false,Thẻ ghi nhớ học tập Quizlet
+kahoot.it,education,allow,false,Trò chơi câu hỏi lớp học Kahoot
+quizizz.com,education,allow,false,Bài tập trắc nghiệm Quizizz
+geogebra.org,education,allow,false,Công cụ toán học GeoGebra
+desmos.com,education,allow,false,Máy tính đồ thị Desmos
+wolframalpha.com,education,allow,false,Công cụ tra cứu toán học
+britannica.com,education,allow,false,Bách khoa toàn thư Britannica
+nationalgeographic.com,education,allow,false,Khoa học và tự nhiên
+nasa.gov,education,allow,false,Kiến thức vũ trụ NASA
+cambridge.org,education,allow,false,Từ điển và tài liệu Cambridge
+oxfordlearnersdictionaries.com,education,allow,false,Từ điển tiếng Anh Oxford
+translate.google.com,education,allow,false,Công cụ dịch thuật
+classroom.google.com,education,allow,false,Lớp học Google Classroom
+docs.google.com,education,allow,false,Soạn thảo bài tập Google Docs
+drive.google.com,education,allow,false,Lưu trữ tài liệu học tập
+ted.com,education,allow,false,Bài giảng giáo dục TED / TED-Ed
+youtubekids.com,entertainment,allow,false,Video thiếu nhi YouTube Kids
+pops.vn,entertainment,allow,false,Nội dung giải trí và POPS Kids
+nxbkimdong.com.vn,entertainment,allow,false,Truyện tranh & sách NXB Kim Đồng
+nxbtre.com.vn,entertainment,allow,false,Sách thiếu nhi NXB Trẻ
+vtv.vn,entertainment,allow,false,Đài Truyền hình Việt Nam
+vtvgo.vn,entertainment,allow,false,Truyền hình trực tuyến VTVGo
+pbskids.org,entertainment,allow,false,Chương trình thiếu nhi PBS Kids
+funbrain.com,entertainment,allow,false,Đọc truyện & trò chơi trí tuệ
+nickjr.com,entertainment,allow,false,Hoạt hình thiếu nhi Nick Jr
+disney.com,entertainment,allow,false,Giải trí gia đình Disney
+pixar.com,entertainment,allow,false,Phim hoạt hình Pixar
+sesamestreet.org,entertainment,allow,false,Chương trình thiếu nhi Sesame Street
+lego.com,entertainment,allow,false,Sáng tạo lắp ghép LEGO
+starfall.com,entertainment,allow,false,Đọc sách tương tác cho trẻ
+storylineonline.net,entertainment,allow,false,Kể chuyện thiếu nhi trực tuyến
+youtube.com,entertainment,limit,false,Nền tảng video tổng hợp
+netflix.com,entertainment,limit,false,Xem phim trực tuyến Netflix
+spotify.com,entertainment,limit,false,Nghe nhạc Spotify
+zingmp3.vn,entertainment,limit,false,Nghe nhạc Zing MP3
+nhaccuatui.com,entertainment,limit,false,Nghe nhạc NhacCuaTui
+fptplay.vn,entertainment,limit,false,Truyền hình và phim FPT Play
+vieon.vn,entertainment,limit,false,Giải trí trực tuyến VieON
+tv360.vn,entertainment,limit,false,Truyền hình trực tuyến TV360
+galaxyplay.vn,entertainment,limit,false,Xem phim Galaxy Play
+soundcloud.com,entertainment,limit,false,Chia sẻ âm thanh SoundCloud
+vimeo.com,entertainment,limit,false,Nền tảng video Vimeo
+twitch.tv,entertainment,limit,false,Livestream giải trí Twitch
+bilibili.tv,entertainment,limit,false,Video và hoạt hình Bilibili
+crunchyroll.com,entertainment,limit,false,Xem anime Crunchyroll
+dailymotion.com,entertainment,limit,false,Chia sẻ video Dailymotion
+cartoonnetwork.com,entertainment,limit,false,Hoạt hình Cartoon Network
+abcya.com,entertainment,limit,false,Giải trí tương tác ABCya
+highlightskids.com,entertainment,limit,false,Tạp chí thiếu nhi Highlights
+imdb.com,entertainment,limit,false,Thông tin phim ảnh IMDb
+webtoons.com,entertainment,limit,false,Truyện tranh trực tuyến Webtoons
+facebook.com,social_media,block,false,Mạng xã hội Facebook
+fb.com,social_media,block,false,Tên miền rút gọn Facebook
+messenger.com,social_media,block,false,Nhắn tin Messenger
+instagram.com,social_media,block,false,Mạng xã hội Instagram
+tiktok.com,social_media,block,false,Video ngắn TikTok
+x.com,social_media,block,false,Mạng xã hội X
+twitter.com,social_media,block,false,Tên miền cũ của X
+threads.net,social_media,block,false,Mạng xã hội Threads
+snapchat.com,social_media,block,false,Mạng xã hội Snapchat
+reddit.com,social_media,block,false,Diễn đàn Reddit
+pinterest.com,social_media,block,false,Mạng chia sẻ hình ảnh Pinterest
+linkedin.com,social_media,block,false,Mạng xã hội nghề nghiệp
+tumblr.com,social_media,block,false,Mạng blog Tumblr
+discord.com,social_media,block,false,Nhắn tin cộng đồng Discord
+telegram.org,social_media,block,false,Nhắn tin Telegram
+whatsapp.com,social_media,block,false,Nhắn tin WhatsApp
+zalo.me,social_media,block,false,Nhắn tin Zalo
+viber.com,social_media,block,false,Nhắn tin Viber
+wechat.com,social_media,block,false,Mạng xã hội WeChat
+line.me,social_media,block,false,Nhắn tin LINE
+quora.com,social_media,block,false,Diễn đàn hỏi đáp Quora
+vk.com,social_media,block,false,Mạng xã hội VK
+weibo.com,social_media,block,false,Mạng xã hội Weibo
+mastodon.social,social_media,block,false,Mạng xã hội Mastodon
+bsky.app,social_media,block,false,Mạng xã hội Bluesky
+flickr.com,social_media,block,false,Chia sẻ ảnh Flickr
+bigo.tv,social_media,block,false,Livestream xã hội Bigo
+douyin.com,social_media,block,false,Video ngắn Douyin
+kuaishou.com,social_media,block,false,Video ngắn Kuaishou
+clubhouse.com,social_media,block,false,Mạng xã hội âm thanh
+roblox.com,games,limit,false,Nền tảng trò chơi Roblox
+minecraft.net,games,limit,false,Trò chơi Minecraft
+poki.com,games,limit,false,Trò chơi web Poki
+crazygames.com,games,limit,false,Trò chơi web CrazyGames
+y8.com,games,limit,false,Trò chơi web Y8
+friv.com,games,limit,false,Trò chơi web Friv
+miniclip.com,games,limit,false,Trò chơi trực tuyến Miniclip
+coolmathgames.com,games,limit,false,Trò chơi tư duy Coolmath
+chess.com,games,limit,false,Cờ vua trực tuyến Chess.com
+lichess.org,games,limit,false,Cờ vua trực tuyến Lichess
+steampowered.com,games,limit,false,Cửa hàng trò chơi Steam
+steamcommunity.com,games,limit,false,Cộng đồng game Steam
+epicgames.com,games,limit,false,Nền tảng Epic Games
+riotgames.com,games,limit,false,Nhà phát hành Riot Games
+leagueoflegends.com,games,limit,false,Trò chơi Liên Minh Huyền Thoại
+playvalorant.com,games,limit,false,Trò chơi Valorant
+garena.vn,games,limit,false,Cổng game Garena Việt Nam
+zingplay.com,games,limit,false,Cổng game ZingPlay
+vnggames.com,games,limit,false,Cổng game VNGGames
+hoyoverse.com,games,limit,false,Cổng game HoYoverse
+supercell.com,games,limit,false,Trò chơi Supercell
+ea.com,games,limit,false,Nhà phát hành Electronic Arts
+ubisoft.com,games,limit,false,Nhà phát hành Ubisoft
+blizzard.com,games,limit,false,Nhà phát hành Blizzard
+battle.net,games,limit,false,Nền tảng game Battle.net
+nintendo.com,games,limit,false,Trò chơi Nintendo
+playstation.com,games,limit,false,Trò chơi PlayStation
+xbox.com,games,limit,false,Trò chơi Xbox
+itch.io,games,limit,false,Trò chơi độc lập itch.io
+kongregate.com,games,limit,false,Trò chơi web Kongregate
+armorgames.com,games,limit,false,Trò chơi web Armor Games
+addictinggames.com,games,limit,false,Trò chơi web Addicting Games
+agame.com,games,limit,false,Trò chơi web Agame
+gamevui.vn,games,limit,false,Trò chơi web GameVui
+trochoiviet.com,games,limit,false,Trò chơi web TroChoiViet
+sim-restricted-01.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-02.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-03.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-04.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-05.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-06.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-07.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-08.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-09.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-restricted-10.example,inappropriate,block,false,Mô phỏng nội dung giới hạn độ tuổi (RFC 2606)
+sim-gambling-01.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-02.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-03.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-04.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-05.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-06.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-07.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-08.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-09.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-gambling-10.example,inappropriate,block,false,Mô phỏng cá cược trực tuyến (RFC 2606)
+sim-violence-01.example,inappropriate,block,false,Mô phỏng nội dung bạo lực (RFC 2606)
+sim-violence-02.example,inappropriate,block,false,Mô phỏng nội dung bạo lực (RFC 2606)
+sim-violence-03.example,inappropriate,block,false,Mô phỏng nội dung bạo lực (RFC 2606)
+sim-violence-04.example,inappropriate,block,false,Mô phỏng nội dung bạo lực (RFC 2606)
+sim-violence-05.example,inappropriate,block,false,Mô phỏng nội dung bạo lực (RFC 2606)
+sim-phishing-01.test,inappropriate,block,false,Mô phỏng trang lừa đảo (RFC 2606)
+sim-phishing-02.test,inappropriate,block,false,Mô phỏng trang lừa đảo (RFC 2606)
+sim-phishing-03.test,inappropriate,block,false,Mô phỏng trang lừa đảo (RFC 2606)
+sim-phishing-04.test,inappropriate,block,false,Mô phỏng trang lừa đảo (RFC 2606)
+sim-phishing-05.test,inappropriate,block,false,Mô phỏng trang lừa đảo (RFC 2606)
+vnexpress.net,uncategorized,allow,false,Báo điện tử tổng hợp
+tuoitre.vn,uncategorized,allow,false,Báo điện tử Tuổi Trẻ
+thanhnien.vn,uncategorized,allow,false,Báo điện tử Thanh Niên
+dantri.com.vn,uncategorized,allow,false,Báo điện tử Dân Trí
+vietnamnet.vn,uncategorized,allow,false,Báo điện tử VietNamNet
+baochinhphu.vn,uncategorized,allow,false,Báo điện tử Chính phủ
+nchmf.gov.vn,uncategorized,allow,false,Dự báo khí tượng thủy văn
+accuweather.com,uncategorized,allow,false,Thông tin thời tiết
+timeanddate.com,uncategorized,allow,false,Tra cứu ngày giờ thế giới
+github.com,uncategorized,allow,false,Lưu trữ mã nguồn GitHub
+stackoverflow.com,uncategorized,allow,false,Hỏi đáp lập trình
+python.org,uncategorized,allow,false,Trang chủ ngôn ngữ Python
+w3schools.com,uncategorized,allow,false,Tài liệu lập trình web
+mozilla.org,uncategorized,allow,false,Tổ chức trình duyệt Mozilla
+example.com,uncategorized,allow,false,Miền thử nghiệm chuẩn RFC 2606
+example.org,uncategorized,allow,false,Miền thử nghiệm chuẩn RFC 2606
+example.net,uncategorized,allow,false,Miền thử nghiệm chuẩn RFC 2606
+blog-sample-01.example,uncategorized,allow,false,Blog cá nhân mô phỏng
+blog-sample-02.example,uncategorized,allow,false,Blog cá nhân mô phỏng
+forum-sample-01.test,uncategorized,allow,false,Diễn đàn mô phỏng chưa phân loại
+forum-sample-02.test,uncategorized,allow,false,Diễn đàn mô phỏng chưa phân loại
+shop-sample-01.test,uncategorized,allow,false,Trang thương mại mô phỏng
+portal-sample-01.test,uncategorized,allow,false,Cổng thông tin mô phỏng
+news-sample-01.test,uncategorized,allow,false,Trang tin tức mô phỏng
+misc-sample-01.test,uncategorized,allow,false,Miền chưa phân loại mô phỏng
