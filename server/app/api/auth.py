@@ -69,7 +69,7 @@ class ChangePasswordIn(BaseModel):
 
     @field_validator("new_password")
     @classmethod
-    def _pw(cls, v):
+    def _pw(cls, v):    
         return _check_password_strength(v)
 
 
