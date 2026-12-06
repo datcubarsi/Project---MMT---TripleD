@@ -1,7 +1,8 @@
-
+import os
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_DEV_KEY = "ludat-hoangduong-trinhdanh-tripleD-chuoi-nay-sinh-ngau-nhien-cho-crypto"
 
 class Settings(BaseSettings):
 
@@ -9,7 +10,7 @@ class Settings(BaseSettings):
     # 1. APPLICATION
     # ==========================================
 
-    app_name: str = "OpenGuard Kids"
+    app_name: str = "OpenPact"
     app_env: str = "development"
     debug: bool = True
 
@@ -17,13 +18,13 @@ class Settings(BaseSettings):
     # 2. DATABASE
     # ==========================================
 
-    database_url: str = "sqlite:///./openguard.db"
+    database_url: str = os.getenv("OGK_DATABASE_URL", "sqlite:///./openpact.db") #Đặt tên sau
 
     # ==========================================
     # 3. AUTHENTICATION - PASSWORD
     # ==========================================
 
-    min_password_length: int = Field(default=10, ge=10)
+    min_password_length: int = 10
     max_password_length: int = 128
 
     max_failed_logins: int = 5
@@ -35,88 +36,42 @@ class Settings(BaseSettings):
 
     session_ttl_hours: int = 12
     session_cookie_name: str = "ogk_session"
-    cookie_secure: bool = False
+    cookie_secure: bool = os.getenv("OGK_COOKIE_SECURE", "true").lower() != "false"
+
 
     # ==========================================
-    # 5. RATE LIMITING
+    # 5. RATE LIMITING - ENROLL - TOKEN
     # ==========================================
 
-    register_rate: str = "5/minute"
-    login_rate: str = "5/minute"
+    login_rate: tuple[int, int] = (10, 60)
+    register_rate: tuple[int, int] = (5, 3600)
+    enroll_claim_rate: tuple[int, int] = (10, 600)
+    refresh_rate: tuple[int, int] = (30, 600)
 
+    enroll_code_length: int = 8
+    enroll_code_ttl_min: int = 10
+    access_token_ttl_min: int = 15        
+    refresh_token_ttl_days: int = 30
+    
     # ==========================================
     # 6. SECURITY - PASSWORD & POLICY
     # ==========================================
 
     policy_signing_secret: str = ""
+    master_key = os.getenv("OGK_MASTER_KEY", _DEV_KEY)
 
     # ==========================================
-    # 7. WINDOWS SERVICE
+    # 7. EVENTS - COMMANDS
     # ==========================================
 
-    service_name: str = "OpenGuardKids"
-    service_display_name: str = "OpenGuard Kids Service"
+    events_max_batch: int = 500
+    events_max_future_min: int = 10          # từ chối sự kiện có ts ở tương lai quá 10 phút
+    command_ttl_min: int = 60                # lệnh chờ quá 60 phút thì bỏ
+    max_pending_requests_per_device: int = 5
 
     # ==========================================
-    # 8. DNS PROXY
-    # ==========================================
+    retention_days: int = int(os.getenv("OGK_RETENTION_DAYS", "90"))
+    retention_interval_hours: int = 24
+    extra_always_allowed_domains: str = os.getenv("OGK_ALWAYS_ALLOWED", "") #Thêm vào sau
 
-    dns_proxy_host: str = "127.0.0.1"
-    dns_proxy_port: int = 53
-    dns_blocklist_enabled: bool = True
-    dns_safesearch_enabled: bool = True
-
-    # ==========================================
-    # 9. SYNC - HEARTBEAT & WEBSOCKET
-    # ==========================================
-
-    heartbeat_interval: int = 30
-    websocket_enabled: bool = True
-
-    server_url: str = "https://localhost:8000"
-    websocket_url: str = "wss://localhost:8000/ws"
-
-    # ==========================================
-    # 10. OFFLINE STORAGE
-    # ==========================================
-
-    offline_database: str = "data/offline.db"
-    offline_queue_enabled: bool = True
-
-    # ==========================================
-    # 11. SECURITY - AGENT
-    # ==========================================
-
-    hmac_algorithm: str = "SHA256"
-    certificate_pinning_enabled: bool = True
-    dpapi_enabled: bool = True
-
-    # ==========================================
-    # 12. IPC SERVER
-    # ==========================================
-
-    ipc_host: str = "127.0.0.1"
-    ipc_port: int = 8765
-    ipc_token: str = ""
-
-    # ==========================================
-    # 13. DASHBOARD
-    # ==========================================
-
-    dashboard_enabled: bool = True
-    dashboard_title: str = "OpenGuard Kids"
-
-    # ==========================================
-    # 14. VALIDATION
-    # ==========================================
-
-    model_config = SettingsConfigDict(
-        env_file=".env",    
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore"
-    )
-
-
-# Khởi tạo cấu hình dùng chung
 settings = Settings()
