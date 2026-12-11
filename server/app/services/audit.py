@@ -4,7 +4,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db import utcnow
-from app.models.user import AuditLog
+from app.models.audit import AuditLog
 
 
 def write_audit(
@@ -37,8 +37,8 @@ def write_audit(
         ip=ip,
         actor_id=actor_id,
         target=target,
-        old=old,
-        new=new,
+        old_value=old,
+        new_value=new,
         created_at=utcnow(),
     )
 

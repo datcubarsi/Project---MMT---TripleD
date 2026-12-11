@@ -12,7 +12,7 @@ from app.security.deps import client_ip, require_csrf, require_role
 from app.security.ownership import child_for_parent, child_for_reader
 from app.services import report as report_svc
 from app.services.audit import write_audit
-from app.services.retention_job import delete_child_data
+from app.services.Retention_job import delete_child_data
 from app.services.ws_manager import push_from_sync
 
 from sqlalchemy import select

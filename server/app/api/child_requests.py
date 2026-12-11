@@ -54,7 +54,7 @@ def create_request(body: RequestIn, request: Request, device: Device = Depends(g
     if body.type == "false_block":
         subject = (body.subject or "").strip().lower().rstrip(".")
         if not _HOST.match(subject):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Cần tên miền hợp lệ (không phải URL đầy đủ).")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Cần tên miền hợp lệ (không phải URL đầy đủ).")
     pending = db.scalar(select(func.count()).select_from(ChildRequest).where(
         ChildRequest.device_id == device.id, ChildRequest.status == "pending"))
     if pending >= settings.max_pending_requests_per_device:

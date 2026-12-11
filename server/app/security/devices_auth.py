@@ -1,6 +1,6 @@
 """Xác thực thiết bị (agent): token Bearer ngẫu nhiên, lưu băm SHA-256, gắn với device_id, có thu hồi."""
 import secrets
-from datetime import timedelta
+from datetime import timedelta, datetime
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -9,17 +9,17 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db, utcnow
-from app.models import Device, DeviceToken
+from app.models.device import Device, DeviceToken
 from app.security.deps import hash_token
 
 _bearer = HTTPBearer(auto_error=False)
 
 
-def _iso(dt) -> str:
+def _iso(dt: datetime) -> str:
     return dt.isoformat() + "Z"
 
 
-def issue_token_pair(db: Session, device_id: str) -> dict:
+def issue_token_pair(db: Session, device_id: str) -> dict: #Gen access va refresh token
     now = utcnow()
     access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     a_exp = now + timedelta(minutes=settings.access_token_ttl_min)
@@ -34,7 +34,7 @@ def issue_token_pair(db: Session, device_id: str) -> dict:
     }
 
 
-def authenticate_device_token(db: Session, token: str, kind: str = "access") -> tuple[Device, DeviceToken] | None:
+def authenticate_device_token(db: Session, token: str, kind: str = "access") -> tuple[Device, DeviceToken] | None: #Get device tu database tuong ung voi access token
     tok = db.scalar(
         select(DeviceToken).where(
             DeviceToken.token_hash == hash_token(token),
@@ -51,13 +51,13 @@ def authenticate_device_token(db: Session, token: str, kind: str = "access") -> 
     return device, tok
 
 
-def get_current_device(
+def get_current_device( #Authenticate device xem co hop le hay ko
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer), db: Session = Depends(get_db)
 ) -> Device:
     if creds is None or creds.scheme.lower() != "bearer":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Thiếu token thiết bị.", headers={"WWW-Authenticate": "Bearer"})
-    found = authenticate_device_token(db, creds.credentials)
-    if found is None:
+    foundDevice = authenticate_device_token(db, creds.credentials)
+    if foundDevice is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token thiết bị không hợp lệ hoặc đã hết hạn.",
                             headers={"WWW-Authenticate": "Bearer"})
-    return found[0]
+    return foundDevice[0]

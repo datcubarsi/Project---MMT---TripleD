@@ -45,5 +45,5 @@ def child_rules_log(child_id: str, limit: int = Query(50, ge=1, le=200), offset:
         return [_full(r) for r in rows]
     # Bản dành cho trẻ: bỏ IP và id tài khoản, chỉ nói 'Phụ huynh' / 'Em'
     return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "action": r.action,
-             "by": "Em" if r.action == "request.create" else "Phụ huynh", "old": r.old_value, "new": r.new_value}
+             "by": "Con" if r.action == "request.create" else "Phụ huynh", "old": r.old_value, "new": r.new_value}
             for r in rows]
