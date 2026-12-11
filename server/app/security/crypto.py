@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import Text
 from sqlalchemy.types import TypeDecorator
 
-from app.config import settings
+from app.config import settingss
 
 _PREFIX = "v1:"
 _aes = AESGCM(hmac.new(settings.master_key.encode(), b"field-encryption-v1", hashlib.sha256).digest())

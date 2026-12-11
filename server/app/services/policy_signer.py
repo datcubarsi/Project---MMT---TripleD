@@ -5,6 +5,8 @@ import hashlib
 import hmac
 import json
 
+from app.config import settings
+
 from collections.abc import Mapping
 from typing import Any
 
@@ -12,35 +14,32 @@ from typing import Any
 ALGORITHM = "HMAC-SHA256"
 
 
-def _get_secret(secret: str | bytes) -> bytes:
+def derive_devic_key(device_id: str | bytes) -> bytes:
     """
-    Chuyển secret thành bytes và kiểm tra độ dài.
+    Chuyển device_id thành bytes và kiểm tra độ dài.
     """
 
-    if isinstance(secret, str):
-        secret = secret.encode("utf-8")
+    if isinstance(device_id, str):
+        device_id = device_id.encode("utf-8")
 
-    if not isinstance(secret, bytes):
-        raise TypeError("Secret phải có kiểu str hoặc bytes.")
+    if not isinstance(device_id, bytes):
+        raise TypeError("device_id phải có kiểu str hoặc bytes.")
 
-    if len(secret) < 32:
-        raise ValueError("Secret phải có ít nhất 32 bytes.")
+    if len(device_id) < 32:
+        raise ValueError("device_id phải có ít nhất 32 bytes.")
 
-    return secret
+    return device_id
 
 #đảm bảo Server và Agent có thể tạo ra cùng một chuỗi byte từ cùng một nội dung Policy.
-def _canonicalize_policy(policy: Mapping[str, Any]) -> bytes:
+def canonical(child_id: str, version: int, data: dict) -> bytes:
     """
     Chuẩn hóa Policy thành JSON bytes.
     """
-
-    if not isinstance(policy, Mapping):
-        raise TypeError("Policy phải là Mapping.")
-
+    body = {"child_id": child_id, "version": version, "data": data}
     try:
         # chuyển object thành json
         canonical_json = json.dumps(
-            policy,
+            body,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -62,7 +61,7 @@ def sign_policy(
     """
 
     secret_bytes = _get_secret(secret)
-    policy_bytes = _canonicalize_policy(policy)
+    policy_bytes = canonical(policy)
 
     signature = hmac.new(
         secret_bytes,

@@ -2,8 +2,9 @@
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.models import Child, Device, Role, User
-
+from app.models.child import Child
+from app.models.device import Device
+from app.models.user import User, Role
 
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy.")
