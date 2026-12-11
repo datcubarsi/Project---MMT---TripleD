@@ -28,7 +28,7 @@ def derive_devic_key(device_id: str | bytes) -> bytes:
     if len(device_id) < 32:
         raise ValueError("device_id phải có ít nhất 32 bytes.")
 
-    return device_id
+    return hmac.new(settings.master_key.encode(), device_id, hashlib.sha256).digest()
 
 #đảm bảo Server và Agent có thể tạo ra cùng một chuỗi byte từ cùng một nội dung Policy.
 def canonical(child_id: str, version: int, data: dict) -> bytes:
@@ -52,16 +52,13 @@ def canonical(child_id: str, version: int, data: dict) -> bytes:
     return canonical_json.encode("utf-8")
 
 #sign_policy() nhận Policy và secret, sau đó tạo ra chữ ký HMAC-SHA256.
-def sign_policy(
-    policy: Mapping[str, Any],
-    secret: str | bytes,
-) -> str:
+def sign_policy(device_id: str, child_id: str, version: int, data: dict) -> str:
     """
     Tạo chữ ký HMAC-SHA256 cho Policy.
     """
 
-    secret_bytes = _get_secret(secret)
-    policy_bytes = canonical(policy)
+    secret_bytes = derive_devic_key(device_id)
+    policy_bytes = canonical(child_id, version, data)
 
     signature = hmac.new(
         secret_bytes,
@@ -72,11 +69,7 @@ def sign_policy(
     return signature
 
 
-def verify_policy(
-    policy: Mapping[str, Any],
-    signature: str,
-    secret: str | bytes,
-) -> bool:
+def verify_policy(device_id: str, child_id: str, version: int, data: dict, signature: str) -> bool:
     """
     Kiểm tra chữ ký của Policy.
     """
@@ -86,10 +79,11 @@ def verify_policy(
 
     try:
         expected_signature = sign_policy(
-            policy=policy,
-            secret=secret,
+            device_id=device_id,
+            child_id=child_id,
+            version=version,
+            data=data
         )
-
     except (TypeError, ValueError):
         return False
 
@@ -98,48 +92,3 @@ def verify_policy(
         signature,
     )
 
-# đóng gói policy, đi kèm alogrithm and signature
-def create_signed_policy(
-    policy: Mapping[str, Any],
-    secret: str | bytes,
-) -> dict[str, Any]:
-    """
-    Tạo Policy kèm chữ ký.
-    """
-
-    return {
-        "policy": dict(policy),
-        "algorithm": ALGORITHM,
-        "signature": sign_policy(
-            policy=policy,
-            secret=secret,
-        ),
-    }
-
-# check lại gói policy ở hàm 6
-def verify_signed_policy(
-    signed_data: Mapping[str, Any],
-    secret: str | bytes,
-) -> bool:
-    """
-    Xác minh Policy đã được ký.
-    """
-
-    if not isinstance(signed_data, Mapping):
-        return False
-
-    policy = signed_data.get("policy")
-    algorithm = signed_data.get("algorithm")
-    signature = signed_data.get("signature")
-
-    if algorithm != ALGORITHM:
-        return False
-
-    if not isinstance(policy, Mapping):
-        return False
-
-    return verify_policy(
-        policy=policy,
-        signature=signature,
-        secret=secret,
-    )
