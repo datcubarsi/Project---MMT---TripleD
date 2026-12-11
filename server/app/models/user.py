@@ -22,6 +22,7 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    child_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("children.id", ondelete="CASCADE"), unique=True, nullable=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str] = mapped_column(String(255))
@@ -29,7 +30,6 @@ class User(Base):
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
 
 class AuthSession(Base):
     """Phiên lưu phía máy chủ. Cookie chỉ chứa token ngẫu nhiên; DB chỉ lưu SHA-256 của token."""
