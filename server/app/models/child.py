@@ -17,3 +17,9 @@ class Child(Base):
     parent_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     display_name: Mapped[str] = mapped_column(EncryptedString)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+class ChildSupervisor(Base):
+    __tablename__ = "child_supervisors"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
+    supervisor_id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
+    child_id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
