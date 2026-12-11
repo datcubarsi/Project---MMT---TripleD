@@ -18,7 +18,6 @@ def hash_token(token: str) -> str:
 
 
 def client_ip(request: Request) -> str:
-    # Nếu đặt sau reverse proxy, cần cấu hình proxy headers của Uvicorn thay vì tin X-Forwarded-For thô.
     return request.client.host if request.client else "unknown"
 
 
