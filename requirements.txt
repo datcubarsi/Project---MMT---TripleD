@@ -1,0 +1,1 @@
+pip install fastapi uvicorn pydantic[email] pydantic-settings sqlalchemy passlib[argon2] cryptography
