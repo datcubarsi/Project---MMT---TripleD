@@ -1,8 +1,9 @@
 """Kiểm tra quyền sở hữu ở tầng truy vấn (chống IDOR). Không có quyền thì trả 404, không lộ việc đối tượng có tồn tại."""
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
-from app.models.child import Child
+from app.models.child import Child, ChildSupervisor
 from app.models.device import Device
 from app.models.user import User, Role
 
