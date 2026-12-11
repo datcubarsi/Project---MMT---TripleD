@@ -19,7 +19,7 @@ from app.security.deps import client_ip, require_csrf, require_role
 from app.security.devices_auth import get_current_device
 from app.security.ownership import child_for_reader, child_for_parent
 from app.services.audit import write_audit
-from app.services.policy_signer import apply_policy, get_or_create_policy
+from app.services.policy_service import apply_policy, get_or_create_policy
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
