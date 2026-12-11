@@ -11,7 +11,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, ValidationInfo
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -54,7 +54,7 @@ class RegisterIn(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def _pw(cls, v, info):
+    def _pw(cls, v, info: ValidationInfo):
         return _check_password_strength(v, str(info.data.get("email", "")))
 
 
@@ -141,7 +141,7 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Email này đã được đăng ký.")
-    write_audit(db, action="auth.register", ip=client_ip(request), actor_id=user.id, target=user.id)
+    
     db.commit()
     return user
 
