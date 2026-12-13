@@ -42,7 +42,7 @@ def update_policy(child_id: str, body: PolicyData, request: Request,
     new_data = body.model_dump()
     conflicts = mandatory_conflicts(new_data)
     if conflicts:  # NT6: an toàn có ưu tiên tuyệt đối
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             f"Không thể chặn tên miền thuộc danh sách miễn chặn vĩnh viễn: {', '.join(conflicts)}")
     old, pol = apply_policy(db, child.id, new_data, user.id)
     write_audit(db, action="policy.update", ip=client_ip(request), actor_id=user.id,
