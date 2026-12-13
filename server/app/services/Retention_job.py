@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal, utcnow
-from app.models import AuthSession, ChildRequest, Command, Device, DeviceToken, EnrollCode, Event
+from app.models.user import AuthSession
+from app.models.command import ChildRequest, Command
+from app.models.device import Device, DeviceToken, EnrollCode
+from app.models.event import Event
 
 log = logging.getLogger("ogk.retention")
 
