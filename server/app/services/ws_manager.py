@@ -1,39 +1,47 @@
- 
+"""Quản lý kết nối WebSocket của các agent để đẩy lệnh khẩn (mục tiêu < 5 giây).
+Lưu trong RAM của tiến trình: chạy nhiều worker thì cần Redis pub/sub (nêu rõ giới hạn này trong báo cáo)."""
+import anyio
 from fastapi import WebSocket
-from typing import List
 
 
-# Danh sách các client đang kết nối
-active_connections: List[WebSocket] = []
+class ConnectionManager:
+    def __init__(self) -> None:
+        self._conns: dict[str, WebSocket] = {}
 
+    async def connect(self, device_id: str, ws: WebSocket) -> None:
+        old = self._conns.get(device_id)
+        self._conns[device_id] = ws
+        if old is not None and old is not ws:
+            try:
+                await old.close(code=1000)
+            except Exception:
+                pass
 
-# Tiếp nhận kết nối WebSocket
-async def connect(websocket: WebSocket):
-    await websocket.accept()
-    active_connections.append(websocket)
+    def disconnect(self, device_id: str, ws: WebSocket) -> None:
+        if self._conns.get(device_id) is ws:
+            del self._conns[device_id]
 
+    def is_online(self, device_id: str) -> bool:
+        return device_id in self._conns
 
-# Ngắt kết nối WebSocket
-def disconnect(websocket: WebSocket):
-    if websocket in active_connections:
-        active_connections.remove(websocket)
-
-
-# Gửi dữ liệu đến một client
-async def push_to_client(websocket: WebSocket, data: dict):
-    await websocket.send_json(data)
-
-
-# Gửi dữ liệu đến tất cả client
-async def push_to_all(data: dict):
-    for connection in active_connections[:]:
+    async def push(self, device_id: str, message: dict) -> bool:
+        ws = self._conns.get(device_id)
+        if ws is None:
+            return False
         try:
-            await connection.send_json(data)
+            await ws.send_json(message)
+            return True
         except Exception:
-            disconnect(connection)
+            self.disconnect(device_id, ws)
+            return False
 
 
-# Hàm để các service khác gọi
-async def push_from_sync(data: dict):
-    await push_to_all(data)
+manager = ConnectionManager()
 
+
+def push_from_sync(device_id: str, message: dict) -> bool:
+    """Gọi từ endpoint đồng bộ (chạy trong worker thread của AnyIO). Ngoài ngữ cảnh đó thì trả False."""
+    try:
+        return bool(anyio.from_thread.run(manager.push, device_id, message))
+    except RuntimeError:
+        return False
