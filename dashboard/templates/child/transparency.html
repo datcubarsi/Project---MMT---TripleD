@@ -1,64 +1,83 @@
 {% extends "child/base_child.html" %}
-{% block title %}Minh bạch dữ liệu — OpenPact{% endblock %}
+{% block title %}Ứng dụng này ghi nhận gì về em — OpenGuard Kids{% endblock %}
 
 {% block content %}
-{% set c = current_child %}
 <div class="space-y-6">
   <div class="reveal-item">
-    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Quyền được biết của cậu</span>
-    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Phần mềm OpenPact làm gì & KHÔNG làm gì?</h1>
-    <p class="text-xs text-slate-500 mt-1">Cậu luôn có quyền kiểm tra mọi dữ liệu đang được ghi nhận trên máy tính này.</p>
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Minh bạch hai chiều (NT1, NT2, NT5)</span>
+    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Ứng dụng này ghi nhận gì về em?</h1>
+    <p class="text-xs text-slate-500 mt-1">Giải thích dễ hiểu cho học sinh cấp 1 về những gì OpenGuard Kids làm và không bao giờ làm.</p>
   </div>
 
   <div class="grid grid-cols-1 md:grid-cols-2 gap-5 reveal-item reveal-delay-1">
-    <!-- What it DOES -->
     <section class="pro-card rounded-3xl p-6">
       <div class="flex items-center gap-2.5 text-emerald-700 font-extrabold text-sm mb-4">
         <i data-lucide="check-circle-2" class="w-5 h-5"></i>
-        Những gì OpenPact ghi nhận
+        Những gì phần mềm ghi nhận
       </div>
       <ul class="space-y-3 text-xs text-slate-700">
         <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
-          <strong>Tổng thời lượng dùng ứng dụng:</strong> Chỉ đếm số phút tổng hợp để áp hạn mức đã thỏa thuận.
+          <strong>Tên ứng dụng và thời lượng:</strong> Chỉ đếm em dùng mỗi app bao nhiêu phút để nhắc em nghỉ đúng giờ.
         </li>
         <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
-          <strong>Lọc tên miền ở tầng DNS (127.0.0.1:53):</strong> Chặn danh mục độc hại và hiện trang giải thích lý do.
+          <strong>Chỉ tên trang web (không lưu đường dẫn chi tiết):</strong> Ví dụ chỉ ghi <span class="font-mono">wikipedia.org</span>, không ghi em đang đọc bài nào.
         </li>
         <li class="p-3 rounded-2xl bg-emerald-500/5 border border-emerald-500/15">
-          <strong>Thông báo công khai:</strong> Mọi lệnh từ Bố/Mẹ đều hiện rõ ràng trên màn hình của cậu.
+          <strong>Luôn mở trang học tập & Tổng đài 111 (NT6):</strong> Các trang như <span class="font-mono">{{ nt6_domains[:4] | join(', ') }}</span> không bao giờ bị chặn.
         </li>
       </ul>
     </section>
 
-    <!-- What it NEVER does -->
     <section class="pro-card rounded-3xl p-6">
       <div class="flex items-center gap-2.5 text-rose-700 font-extrabold text-sm mb-4">
         <i data-lucide="shield-off" class="w-5 h-5"></i>
-        Những gì OpenPact TUYỆT ĐỐI KHÔNG làm
+        Những gì phần mềm KHÔNG BAO GIỜ làm
       </div>
       <ul class="space-y-3 text-xs text-slate-700">
         <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
-          <strong>Không chụp màn hình, không bật webcam/micro:</strong> Không ghi hình hay quay lén thao tác của cậu.
+          <strong>Không chụp màn hình, không bật camera/micro:</strong> Không quay lén hay chụp hình màn hình của em.
         </li>
         <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
-          <strong>Không keylogger, không đọc tin nhắn:</strong> Không lưu nội dung cậu gõ hay trò chuyện với bạn bè.
+          <strong>Không đọc phím gõ, tin nhắn, email:</strong> Không biết em gõ gì hay nhắn gì với bạn bè.
         </li>
         <li class="p-3 rounded-2xl bg-rose-500/5 border border-rose-500/15">
-          <strong>Không giải mã HTTPS & Tự xóa sau 90 ngày:</strong> Chỉ lưu con số tổng hợp tối thiểu.
+          <strong>Không chạy lén & Tự xóa sau 90 ngày:</strong> Biểu tượng khay hệ thống luôn hiện rõ, dữ liệu cũ tự xóa sau 90 ngày.
         </li>
       </ul>
     </section>
   </div>
 
-  <!-- Agreement & Preview -->
-  <section class="pro-card rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 reveal-item reveal-delay-2">
-    <div>
-      <p class="text-sm font-extrabold text-slate-900">Bản đồng thuận ngày {{ c.consent_date }}</p>
-      <p class="text-xs text-slate-500 mt-0.5">Thiết bị: {{ c.device_name }} · Gói hiện tại: <strong>{{ c.preset_label }}</strong> · Biểu tượng Tray công khai đang chạy.</p>
+  <!-- NT5: Child can view AuditLog of parent's rule changes -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
+    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký thay đổi luật của Bố/Mẹ (NT5)</h2>
+    <p class="text-xs text-slate-500 mb-4">Mỗi khi Bố/Mẹ thay đổi giờ chơi hoặc danh sách web, hệ thống đều ghi rõ lại tại đây để em biết.</p>
+    {% if audit_items %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs">
+        <thead>
+          <tr class="border-b border-slate-200 text-slate-500">
+            <th class="py-2 pr-3">Thời gian</th>
+            <th class="py-2 pr-3">Thay đổi</th>
+            <th class="py-2">Chi tiết</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for a in audit_items %}
+          <tr>
+            <td class="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{{ a.ts_str }}</td>
+            <td class="py-2 pr-3 font-bold text-slate-900">{{ a.action }}</td>
+            <td class="py-2 text-[11px] text-slate-600">
+              {% if a.old_value %}cũ: <span class="font-mono">{{ a.old_value.get('version', a.old_value) if a.old_value is mapping else a.old_value }}</span> → {% endif %}
+              {% if a.new_value %}mới: <span class="font-mono">{{ a.new_value.get('version', a.new_value) if a.new_value is mapping else a.new_value }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs shrink-0">
-      Xem mẫu trang chặn giáo dục
-    </button>
+    {% else %}
+    <p class="text-xs text-slate-500">Chưa có thay đổi nào được ghi nhận.</p>
+    {% endif %}
   </section>
 </div>
 {% endblock %}

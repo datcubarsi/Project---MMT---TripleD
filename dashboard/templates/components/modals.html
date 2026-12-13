@@ -1,45 +1,30 @@
-<!-- Modal 1: Add Child Profile -->
+<!-- Modal 1: Add Child Profile (NT2 compliant: nickname + age_group only) -->
 <div id="modal-add-child" data-modal class="hidden fixed inset-0 z-50 items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
   <div class="pro-card rounded-3xl w-full max-w-md p-6 sm:p-7 bg-white shadow-2xl">
     <div class="flex items-center justify-between mb-5">
       <div>
-        <h3 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Thêm hồ sơ con mới</h3>
-        <p class="text-xs text-slate-500 mt-0.5">Tự động áp dụng gói quy tắc theo độ tuổi & sinh PIN riêng.</p>
+        <h3 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Thêm hồ sơ trẻ mới</h3>
+        <p class="text-xs text-slate-500 mt-0.5">Chỉ lưu biệt danh (mã hóa AES-GCM) và nhóm tuổi để chọn chính sách mặc định (NT2).</p>
       </div>
       <button type="button" onclick="closeModal('modal-add-child')" class="w-8 h-8 rounded-xl hover:bg-slate-100 flex items-center justify-center">
         <i data-lucide="x" class="w-4 h-4 text-slate-500"></i>
       </button>
     </div>
 
-    <form action="/parent/children/add" method="POST" class="space-y-4">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+    <form onsubmit="submitAddChild(event)" class="space-y-4">
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên gọi của con</label>
-        <input type="text" name="name" required placeholder="VD: Thiên Ân"
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Biệt danh của con</label>
+        <input type="text" name="display_name" required maxlength="60" placeholder="VD: Minh Khôi"
           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">Tuổi</label>
-          <input type="number" name="age" min="6" max="17" value="9" required
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên thiết bị</label>
-          <input type="text" name="device_name" value="Laptop Học Tập" required
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
-        </div>
-      </div>
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-2">Màu đại diện</label>
-        <div class="flex items-center gap-2.5">
-          {% for hex in ['#4f46e5', '#059669', '#d97706', '#e11d48', '#0284c7', '#7c3aed'] %}
-          <label class="cursor-pointer">
-            <input type="radio" name="color" value="{{ hex }}" class="sr-only peer" {% if loop.first %}checked{% endif %} />
-            <span class="block w-7 h-7 rounded-full ring-offset-2 peer-checked:ring-2 peer-checked:ring-slate-900 transition-all" style="background: {{ hex }};"></span>
-          </label>
-          {% endfor %}
-        </div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Nhóm tuổi áp dụng quy tắc</label>
+        <select name="age_group" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/15">
+          <option value="6-8">6–8 tuổi (Chặt chẽ · 60p/ngày)</option>
+          <option value="6-11" selected>6–11 tuổi (Chuẩn mặc định F2 · 90p/ngày)</option>
+          <option value="9-11">9–11 tuổi (Cân bằng · 90p/ngày)</option>
+          <option value="12-14">12–14 tuổi (Nới dần · 150p/ngày)</option>
+        </select>
       </div>
       <div class="pt-2 flex justify-end gap-2">
         <button type="button" onclick="closeModal('modal-add-child')" class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs">Hủy</button>
@@ -49,20 +34,39 @@
   </div>
 </div>
 
-<!-- Modal 2: Educational Block Screen Preview -->
+<!-- Modal 2: Enroll Code 8 chars (10 min TTL per 4.3 & NĐ 13/2023) -->
+<div id="modal-enroll-code" data-modal class="hidden fixed inset-0 z-50 items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
+  <div class="pro-card rounded-3xl w-full max-w-md p-7 bg-white shadow-2xl text-center">
+    <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-600 mx-auto flex items-center justify-center mb-3">
+      <i data-lucide="qr-code" class="w-6 h-6"></i>
+    </div>
+    <h3 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Mã ghép nối thiết bị Windows</h3>
+    <p class="text-xs text-slate-500 mt-1">Nhập mã này vào OGK-Agent trên máy trẻ. Có hiệu lực trong 10 phút và ghi nhận đồng thuận của phụ huynh (Nghị định 13/2023).</p>
+    <div class="my-5 p-4 rounded-2xl bg-slate-900 text-white">
+      <span id="enroll-code-value" class="font-mono text-3xl font-extrabold tracking-[0.2em]">--------</span>
+      <p class="text-[11px] text-slate-400 mt-2">Hết hạn lúc: <span id="enroll-code-expiry">--:--</span></p>
+    </div>
+    <div class="flex items-center justify-center gap-2">
+      <button type="button" onclick="copyText(document.getElementById('enroll-code-value').textContent, 'Đã sao chép mã ghép nối')" class="pro-btn pro-btn-accent px-4 py-2.5 text-xs">Sao chép mã</button>
+      <button type="button" onclick="closeModal('modal-enroll-code')" class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs">Đóng</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 3: Educational Block Screen Preview (NT4) -->
 <div id="modal-block-preview" data-modal class="hidden fixed inset-0 z-50 items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
   <div class="pro-card rounded-3xl w-full max-w-lg p-7 bg-white shadow-2xl text-center">
     <div class="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 mx-auto flex items-center justify-center mb-4">
       <i data-lucide="shield-alert" class="w-7 h-7"></i>
     </div>
-    <span class="tinted-amber px-3 py-1 rounded-full text-[11px] font-bold">Màn hình con nhìn thấy (DNS Proxy)</span>
-    <h3 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-3">Trang này đang tạm nghỉ bảo vệ cậu</h3>
+    <span class="tinted-amber px-3 py-1 rounded-full text-[11px] font-bold">Màn hình giải thích trên máy con (NT4)</span>
+    <h3 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-3">Trang web hoặc ứng dụng này đang tạm khóa</h3>
     <p class="text-sm text-slate-600 mt-2 leading-relaxed">
-      Tên miền này thuộc danh mục <strong>Nội dung chưa phù hợp độ tuổi</strong> theo Thỏa ước gia đình. OpenPact chặn ở tầng tên miền (DNS) và <strong>không đọc hay lưu nội dung trang</strong>.
+      Lý do: Thuộc danh mục đã giới hạn theo thỏa ước của <strong>Phụ huynh</strong>. OpenGuard Kids lọc ở tầng DNS (<span class="font-mono">127.0.0.1:53</span>) và SHA-256 tiến trình — <strong>không đọc nội dung trang hay chụp màn hình</strong>.
     </p>
     <div class="mt-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-left text-xs text-slate-600 space-y-1">
-      <p><strong>Nếu cậu cần trang này cho bài tập:</strong></p>
-      <p>Cậu có thể gửi lời nhắn xin Bố/Mẹ xem xét mở ngoại lệ trực tiếp trong mục <em>Xin thêm giờ & Thương lượng</em>.</p>
+      <p><strong>Nếu em cần trang này cho bài tập:</strong></p>
+      <p>Nhấn <em>Em nghĩ trang này bị chặn nhầm</em> trong biểu tượng khay hệ thống (NT3) để gửi yêu cầu cho Bố/Mẹ.</p>
     </div>
     <div class="mt-6 flex items-center justify-center gap-2.5">
       <button type="button" onclick="closeModal('modal-block-preview')" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs">Đã hiểu</button>

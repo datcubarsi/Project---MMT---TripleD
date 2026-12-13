@@ -1,81 +1,171 @@
 {% extends "parent/base_parent.html" %}
-{% block title %}Báo cáo chung — OpenPact{% endblock %}
+{% block title %}Báo cáo & Audit — OpenGuard Kids{% endblock %}
 
 {% block content %}
+{% if not selected_child or not report %}
+<div class="pro-card rounded-3xl p-8 text-center">
+  <p class="text-sm font-bold text-slate-900">Chưa có dữ liệu báo cáo.</p>
+</div>
+{% else %}
 {% set c = selected_child %}
 <div class="space-y-6">
-  <div class="reveal-item">
-    <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng</span>
-    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Báo cáo tuần của {{ c.name }}</h1>
-    <p class="text-xs text-slate-500 mt-1">{{ c.name }} cũng xem được chính xác các số liệu tổng hợp này để tự nhìn lại. Không lưu ảnh màn hình, tự xóa sau 90 ngày.</p>
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
+    <div>
+      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng (NT5, F3)</span>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hoạt động 7 ngày & Nhật ký kiểm toán của {{ c.name }}</h1>
+      <p class="text-xs text-slate-500 mt-1">Tự động xóa sau 90 ngày. {{ c.name }} xem được chính xác cùng số liệu và nhật ký này qua tài khoản child-view.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="/reports/children/{{ c.id }}/export.csv?days=7" class="pro-btn pro-btn-ghost px-4 py-2 text-xs">
+        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+        Xuất CSV (F3)
+      </a>
+      <button type="button" data-child-id="{{ c.id }}" data-child-name="{{ c.name }}" onclick="wipeChildData(this.dataset.childId, this.dataset.childName)" class="pro-btn pro-btn-ghost px-4 py-2 text-xs text-rose-600 hover:bg-rose-50">
+        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+        Xóa toàn bộ dữ liệu của con tôi
+      </button>
+    </div>
   </div>
 
-  <!-- 7-Day Stacked Bar Chart -->
-  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-6">
-      <h2 class="text-base font-extrabold text-slate-900">Thời gian dùng máy 7 ngày qua</h2>
-      <div class="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>Học tập</span>
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span>Trình duyệt</span>
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-400"></span>Giải trí / Game</span>
-      </div>
+  <!-- Summary KPIs -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 reveal-item reveal-delay-1">
+    <div class="pro-card rounded-2xl p-5">
+      <p class="text-xs font-semibold text-slate-500">Hôm nay</p>
+      <p class="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{{ fmt_sec(report.today_duration_sec) }}</p>
     </div>
+    <div class="pro-card rounded-2xl p-5">
+      <p class="text-xs font-semibold text-slate-500">Tổng 7 ngày</p>
+      <p class="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{{ fmt_sec(report.total_duration_sec) }}</p>
+    </div>
+    <div class="pro-card rounded-2xl p-5">
+      <p class="text-xs font-semibold text-slate-500">Số lần bị chặn (App + Web)</p>
+      <p class="text-2xl font-extrabold text-rose-600 mt-1 tabular-nums">{{ report.total_blocked }}</p>
+      <p class="text-[11px] text-slate-400 mt-0.5">App: {{ report.blocked_app_count }} · Web: {{ report.blocked_domain_count }}</p>
+    </div>
+    <div class="pro-card rounded-2xl p-5">
+      <p class="text-xs font-semibold text-slate-500">Tổng sự kiện tối thiểu</p>
+      <p class="text-2xl font-extrabold text-indigo-700 mt-1 tabular-nums">{{ report.total_events }}</p>
+    </div>
+  </div>
 
-    <div class="grid grid-cols-7 gap-3 items-end h-52 pt-4">
-      {% for day in c.weekly_bars %}
-      <div class="flex flex-col items-center gap-2 h-full justify-end">
-        <span class="text-[11px] font-bold text-slate-600 tabular-nums">{{ day.total_label }}</span>
-        <div class="w-full max-w-[42px] rounded-xl overflow-hidden bg-slate-100 flex flex-col-reverse" style="height: {{ day.height_pct }}%;">
-          <div class="bg-emerald-500" style="height: {{ day.study_pct }}%;"></div>
-          <div class="bg-indigo-500" style="height: {{ day.web_pct }}%;"></div>
-          <div class="bg-amber-400" style="height: {{ day.fun_pct }}%;"></div>
-        </div>
-        <span class="text-xs font-bold text-slate-500">{{ day.day }}</span>
+  <!-- 7-Day Bar Chart -->
+  {% set max_sec = namespace(val=60) %}
+  {% for pt in report.daily_series %}
+    {% if pt.total_sec > max_sec.val %}{% set max_sec.val = pt.total_sec %}{% endif %}
+  {% endfor %}
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
+    <h2 class="text-base font-extrabold text-slate-900 mb-5">Thời lượng theo từng ngày ({{ report.start_date }} → {{ report.end_date }})</h2>
+    <div class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-48 pt-4">
+      {% for pt in report.daily_series %}
+      {% set h_pct = ((pt.total_sec / max_sec.val) * 100) | round | int %}
+      {% set h_pct = 8 if (pt.total_sec > 0 and h_pct < 8) else h_pct %}
+      <div class="flex flex-col items-center gap-1.5 h-full justify-end">
+        <span class="text-[10px] sm:text-[11px] font-bold text-slate-600 tabular-nums">{{ fmt_sec(pt.total_sec) }}</span>
+        <div class="w-full max-w-[40px] rounded-xl bg-indigo-500/85 transition-all" style="height: {{ h_pct }}%;"></div>
+        <span class="text-[10px] sm:text-xs font-bold text-slate-500">{{ pt.date[5:] }}</span>
+        {% if pt.blocked_count > 0 %}
+        <span class="text-[10px] font-bold text-rose-500">{{ pt.blocked_count }} chặn</span>
+        {% endif %}
       </div>
       {% endfor %}
     </div>
   </section>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 reveal-item reveal-delay-2">
-    <!-- Top Apps -->
+  <!-- Top 10 Apps + Top 10 Domains + Category Breakdown -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 reveal-item reveal-delay-2">
     <section class="pro-card rounded-3xl p-6">
-      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top ứng dụng tuần này</h2>
-      <div class="space-y-3">
-        {% for item in c.top_apps %}
-        <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50/90 border border-slate-200/70">
-          <div>
-            <p class="text-sm font-bold text-slate-900">{{ item.name }}</p>
-            <p class="text-[11px] text-slate-500">{{ item.category }}</p>
-          </div>
-          <span class="text-sm font-extrabold text-slate-900 tabular-nums">{{ item.duration }}</span>
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 ứng dụng (F3)</h2>
+      {% if report.top_apps %}
+      <div class="space-y-2.5">
+        {% for item in report.top_apps %}
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+          <span class="text-xs font-bold font-mono text-slate-800 truncate">{{ item.subject }}</span>
+          <span class="text-xs font-extrabold text-slate-900 tabular-nums shrink-0">{{ fmt_sec(item.duration_sec) }}</span>
         </div>
         {% endfor %}
       </div>
+      {% else %}
+      <p class="text-xs text-slate-500">Chưa ghi nhận dữ liệu ứng dụng.</p>
+      {% endif %}
     </section>
 
-    <!-- Distribution -->
-    <section class="pro-card rounded-3xl p-6 flex flex-col justify-between">
-      <div>
-        <h2 class="text-base font-extrabold text-slate-900 mb-4">Phân bổ theo nhóm</h2>
-        <div class="space-y-4">
-          {% for g in c.category_split %}
-          <div>
-            <div class="flex justify-between text-xs font-bold mb-1.5">
-              <span class="text-slate-700">{{ g.label }}</span>
-              <span class="text-slate-900 tabular-nums">{{ g.pct }}%</span>
-            </div>
-            <div class="h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
-              <div class="h-full rounded-full {{ g.color_class }}" style="width: {{ g.pct }}%;"></div>
-            </div>
+    <section class="pro-card rounded-3xl p-6">
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 tên miền cấp hai (F3)</h2>
+      {% if report.top_domains %}
+      <div class="space-y-2.5">
+        {% for item in report.top_domains %}
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-bold font-mono text-slate-800 truncate">{{ item.subject }}</p>
+            <p class="text-[10px] text-slate-500">{{ category_labels.get(item.category, item.category) }}</p>
           </div>
-          {% endfor %}
+          <span class="text-xs font-extrabold text-indigo-700 tabular-nums shrink-0">{{ item.count }} lượt</span>
         </div>
+        {% endfor %}
       </div>
+      {% else %}
+      <p class="text-xs text-slate-500">Chưa ghi nhận truy vấn tên miền.</p>
+      {% endif %}
+    </section>
 
-      <div class="mt-6 p-3.5 rounded-2xl tinted-indigo text-xs leading-relaxed">
-        <strong>Cam kết quyền riêng tư:</strong> Chỉ thống kê tổng thời lượng. Không chụp ảnh màn hình, không đọc tin nhắn hay lịch sử từng URL.
+    <section class="pro-card rounded-3xl p-6">
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Phân bổ 6 nhóm tên miền</h2>
+      {% if report.category_breakdown %}
+      <div class="space-y-3.5">
+        {% for g in report.category_breakdown %}
+        <div>
+          <div class="flex justify-between text-xs font-bold mb-1">
+            <span class="text-slate-700">{{ category_labels.get(g.category, g.category) }}</span>
+            <span class="text-slate-900 tabular-nums">{{ g.pct }}% ({{ g.count }})</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-200 overflow-hidden">
+            <div class="h-full rounded-full bg-emerald-500" style="width: {{ g.pct }}%;"></div>
+          </div>
+        </div>
+        {% endfor %}
       </div>
+      {% else %}
+      <p class="text-xs text-slate-500">Chưa có dữ liệu phân nhóm.</p>
+      {% endif %}
     </section>
   </div>
+
+  <!-- Audit Log Table (F4, NT5) -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
+    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký kiểm toán (AuditLog — F4, NT5)</h2>
+    <p class="text-xs text-slate-500 mb-4">Ghi nhận ai thay đổi, lúc nào, từ địa chỉ IP nào, giá trị cũ và mới. Trẻ cũng xem được bảng này.</p>
+    {% if audit_items %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs">
+        <thead>
+          <tr class="border-b border-slate-200 text-slate-500">
+            <th class="py-2 pr-3">Thời gian (UTC)</th>
+            <th class="py-2 pr-3">Hành động</th>
+            <th class="py-2 pr-3">IP</th>
+            <th class="py-2 pr-3">Actor</th>
+            <th class="py-2">Chi tiết</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for a in audit_items %}
+          <tr>
+            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{{ a.ts_str }}</td>
+            <td class="py-2.5 pr-3 font-bold text-slate-900">{{ a.action }}</td>
+            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-500">{{ a.ip }}</td>
+            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-500">{{ a.actor_id[:8] }}</td>
+            <td class="py-2.5 text-[11px] text-slate-600">
+              {% if a.old_value %}cũ: <span class="font-mono">{{ a.old_value.get('version', a.old_value) if a.old_value is mapping else a.old_value }}</span> → {% endif %}
+              {% if a.new_value %}mới: <span class="font-mono">{{ a.new_value.get('version', a.new_value) if a.new_value is mapping else a.new_value }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-xs text-slate-500">Chưa có bản ghi kiểm toán nào cho hồ sơ này.</p>
+    {% endif %}
+  </section>
 </div>
+{% endif %}
 {% endblock %}

@@ -1,63 +1,115 @@
 {% extends "child/base_child.html" %}
-{% block title %}Xin thêm giờ & Thương lượng — OpenPact{% endblock %}
+{% block title %}Xin thêm giờ & Báo chặn nhầm — OpenGuard Kids{% endblock %}
 
 {% block content %}
+{% if not current_child %}
+<div class="pro-card rounded-3xl p-8 text-center">
+  <p class="text-sm font-bold text-slate-900">Chưa có hồ sơ trẻ.</p>
+</div>
+{% else %}
 {% set c = current_child %}
 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
   <!-- Request Form -->
   <section class="lg:col-span-5 pro-card rounded-3xl p-6 sm:p-7 reveal-item">
-    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Đối thoại cởi mở</span>
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Trẻ có tiếng nói (NT3)</span>
     <h1 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Gửi đề xuất tới Bố/Mẹ</h1>
-    <p class="text-xs text-slate-500 mt-1">Nêu rõ lý do giúp Bố/Mẹ hiểu nhu cầu học tập hoặc giải trí của cậu nhé.</p>
+    <p class="text-xs text-slate-500 mt-1">Em có thể xin thêm thời gian làm bài hoặc báo nếu trang học tập bị chặn nhầm.</p>
 
-    <form action="/child/requests/create" method="POST" class="mt-5 space-y-4">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token | default('') }}" />
+    <form onsubmit="submitChildWebRequest(event, '{{ c.id }}')" class="mt-5 space-y-4">
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">Cậu muốn xin gì?</label>
-        <select name="title" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-4 focus:ring-indigo-500/15">
-          <option value="Xin thêm 15 phút">Xin thêm 15 phút dùng máy</option>
-          <option value="Xin thêm 30 phút">Xin thêm 30 phút làm bài tập</option>
-          <option value="Xin mở Game xếp hình">Xin mở tạm "Game xếp hình"</option>
-          <option value="Xin mở trang web học tập">Xin mở ngoại lệ trang web tài liệu</option>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Loại yêu cầu</label>
+        <select name="type" onchange="document.getElementById('req-mins-wrap').classList.toggle('hidden', this.value !== 'more_time'); document.getElementById('req-subj-wrap').classList.toggle('hidden', this.value !== 'false_block');"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold">
+          <option value="more_time">Xin thêm giờ dùng máy</option>
+          <option value="false_block">Em nghĩ trang/app này bị chặn nhầm</option>
         </select>
       </div>
+      <div id="req-mins-wrap">
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Số phút muốn xin thêm</label>
+        <select name="minutes" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm">
+          <option value="15">15 phút</option>
+          <option value="30">30 phút</option>
+          <option value="45">45 phút</option>
+        </select>
+      </div>
+      <div id="req-subj-wrap" class="hidden">
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên miền hoặc tên app bị chặn nhầm</label>
+        <input type="text" name="subject" placeholder="VD: scratch.mit.edu" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono" />
+      </div>
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">Lý do của cậu</label>
-        <textarea name="reason" rows="3" required placeholder="VD: Con cần hoàn thành slide thuyết trình môn Khoa học..."
-          class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15"></textarea>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Lời nhắn cho Bố/Mẹ</label>
+        <textarea name="message" rows="3" required placeholder="VD: Em cần hoàn thành bài tập Toán trên OLM..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm"></textarea>
       </div>
       <button type="submit" class="pro-btn pro-btn-primary w-full py-3 text-xs">
         <i data-lucide="send" class="w-3.5 h-3.5"></i>
-        Gửi lời nhắn tới Bố/Mẹ
+        Gửi tới Bố/Mẹ
       </button>
     </form>
   </section>
 
   <!-- Request History -->
   <section class="lg:col-span-7 pro-card rounded-3xl p-6 sm:p-7 reveal-item reveal-delay-1">
-    <h2 class="text-base font-extrabold text-slate-900 mb-4">Lịch sử thương lượng của cậu</h2>
+    <h2 class="text-base font-extrabold text-slate-900 mb-4">Lịch sử phản hồi của Bố/Mẹ</h2>
     {% if c.requests %}
     <div class="space-y-3">
       {% for req in c.requests %}
       <div class="p-4 rounded-2xl bg-white/80 border border-slate-200/80">
         <div class="flex items-center justify-between gap-2">
-          <p class="text-sm font-bold text-slate-900">{{ req.title }}</p>
+          <p class="text-sm font-bold text-slate-900">
+            {{ 'Xin thêm ' ~ (req.minutes or 15) ~ ' phút' if req.type == 'more_time' else 'Báo chặn nhầm: ' ~ (req.subject or '') }}
+          </p>
           <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {{ 'tinted-amber' if req.status == 'pending' else ('tinted-emerald' if req.status == 'approved' else 'tinted-rose') }}">
             {{ 'Đang chờ duyệt' if req.status == 'pending' else ('Bố/Mẹ đã duyệt' if req.status == 'approved' else 'Chưa đồng ý') }}
           </span>
         </div>
-        <p class="text-xs text-slate-600 mt-1">"{{ req.reason }}"</p>
-        {% if req.parent_note %}
+        {% if req.message %}
+        <p class="text-xs text-slate-600 mt-1">"{{ req.message }}"</p>
+        {% endif %}
+        {% if req.decision_note %}
         <div class="mt-2.5 p-2.5 rounded-xl bg-indigo-50/80 text-xs text-indigo-900">
-          <strong>Lời nhắn của Bố/Mẹ:</strong> {{ req.parent_note }}
+          <strong>Lời nhắn của Bố/Mẹ:</strong> {{ req.decision_note }}
         </div>
         {% endif %}
       </div>
       {% endfor %}
     </div>
     {% else %}
-    <p class="text-xs text-slate-500">Cậu chưa gửi yêu cầu nào hôm nay.</p>
+    <p class="text-xs text-slate-500">Em chưa gửi yêu cầu nào.</p>
     {% endif %}
   </section>
 </div>
+
+<!-- Child Reward Tasks (F1 - Có thì tốt) -->
+<section class="mt-6 pro-card rounded-3xl p-6 sm:p-7 reveal-item reveal-delay-2">
+  <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Nhiệm vụ nhận thưởng giờ (F1)</span>
+  <h2 class="text-lg font-extrabold text-slate-900 mt-2">Nhiệm vụ Bố/Mẹ giao cho em</h2>
+  <p class="text-xs text-slate-500 mt-0.5 mb-4">Khi làm xong, em bấm "Con đã hoàn thành" để Bố/Mẹ xác nhận và cộng thêm phút dùng máy nhé.</p>
+  {% if c.tasks %}
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+    {% for t in c.tasks %}
+    <div class="p-4 rounded-2xl bg-white/85 border border-slate-200/80 space-y-2.5">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <p class="text-sm font-bold text-slate-900">{{ t.title }}</p>
+          <p class="text-xs font-bold text-emerald-700 mt-0.5">Phần thưởng: +{{ t.reward_minutes }} phút</p>
+        </div>
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ 'tinted-emerald' if t.status == 'rewarded' else ('tinted-amber' if t.status == 'completed_pending' else 'tinted-indigo') }}">
+          {{ 'Đã được thưởng giờ!' if t.status == 'rewarded' else ('Chờ Bố/Mẹ xác nhận' if t.status == 'completed_pending' else 'Chưa hoàn thành') }}
+        </span>
+      </div>
+      {% if t.status in ['assigned', 'rejected'] %}
+      <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+        <input type="text" id="task-note-{{ t.id }}" placeholder="Ghi chú ngắn cho Bố/Mẹ (tuỳ chọn)..." class="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs" />
+        <button type="button" onclick="completeChildTask('{{ t.id }}')" class="pro-btn pro-btn-accent px-3.5 py-1.5 text-xs">Con đã hoàn thành!</button>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-xs text-slate-500">Hiện chưa có nhiệm vụ nào được giao.</p>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

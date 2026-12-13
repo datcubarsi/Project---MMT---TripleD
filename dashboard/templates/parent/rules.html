@@ -1,96 +1,200 @@
 {% extends "parent/base_parent.html" %}
-{% block title %}Quy tắc & Lọc web — OpenPact{% endblock %}
+{% block title %}Quy tắc & Lịch tuần 7×48 — OpenGuard Kids{% endblock %}
 
 {% block content %}
+{% if not selected_child %}
+<div class="pro-card rounded-3xl p-8 text-center">
+  <p class="text-sm font-bold text-slate-900">Hãy tạo hồ sơ trẻ trước khi cấu hình quy tắc.</p>
+  <button type="button" onclick="openModal('modal-add-child')" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs mt-4">Thêm hồ sơ con</button>
+</div>
+{% else %}
 {% set c = selected_child %}
+{% set p = c.policy %}
 <div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
     <div>
-      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Quy tắc cho {{ c.name }} ({{ c.age }}t)</span>
-      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Ứng dụng, Ngân sách giờ & Lọc web</h1>
-      <p class="text-xs text-slate-500 mt-1">Ứng dụng được xác thực qua SHA-256 + chữ ký nhà phát hành. Lọc web theo danh mục tên miền, không giải mã HTTPS.</p>
+      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Chính sách cho {{ c.name }} ({{ c.age_label }}) · v{{ c.policy_version }}</span>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hạn mức, Lịch tuần 7×48, App SHA-256 & Lọc DNS</h1>
+      <p class="text-xs text-slate-500 mt-1">Mọi chỉnh sửa sẽ tăng version, ký HMAC-SHA256 và ghi nhận vào AuditLog (F4, NT5).</p>
     </div>
-    <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-4 py-2 text-xs">
-      <i data-lucide="monitor" class="w-3.5 h-3.5 text-amber-600"></i>
-      Xem thử trang chặn của con
-    </button>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">
+        Xem màn hình chặn NT4
+      </button>
+      <button type="button" onclick="saveFullPolicy()" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs">
+        <i data-lucide="save" class="w-4 h-4"></i>
+        Lưu toàn bộ chính sách
+      </button>
+    </div>
   </div>
 
-  <!-- Daily Screen Time Budget Slider -->
+  <!-- 1. Daily Quota Weekday vs Weekend + Group Limits + Offline Policy -->
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <h2 class="text-base font-extrabold text-slate-900 mb-4">1. Ngân sách thời gian & Chế độ ngoại tuyến (F1, 4.3)</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <div>
-        <h2 class="text-base font-extrabold text-slate-900">Ngân sách thời gian mỗi ngày</h2>
-        <p class="text-xs text-slate-500">Thay đổi sẽ đồng bộ ngay xuống Agent qua WebSocket (có cache SQLite khi offline).</p>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Ngày thường T2–T6 (phút/ngày)</label>
+        <input type="number" id="weekday-limit-input" min="15" max="720" value="{{ p.weekday_limit_min }}"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
       </div>
-      <div class="flex items-center gap-3">
-        <span id="budget-readout" class="text-xl font-extrabold text-indigo-700 tabular-nums">{{ c.daily_limit_str }}</span>
-        <button type="button" onclick="saveDailyBudget('{{ c.id }}')" class="pro-btn pro-btn-primary px-4 py-2 text-xs">Lưu hạn mức</button>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Cuối tuần T7–CN (phút/ngày)</label>
+        <input type="number" id="weekend-limit-input" min="15" max="720" value="{{ p.weekend_limit_min }}"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
       </div>
-    </div>
-    <input type="range" id="daily-budget-range" min="45" max="240" step="15" value="{{ c.daily_limit_min }}"
-      oninput="document.getElementById('budget-readout').textContent = Math.floor(this.value/60) + 'g ' + (this.value%60) + 'p'"
-      class="pro-range w-full" />
-    <div class="flex justify-between text-[11px] text-slate-400 font-mono mt-2">
-      <span>45p</span><span>1g 30p</span><span>2g 00p</span><span>3g 00p</span><span>4g 00p</span>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Nhóm Trò chơi (phút/ngày, trống = theo tổng)</label>
+        <input type="number" id="games-limit-input" min="0" max="720" value="{{ p.app_group_limits.get('games') if p.app_group_limits.get('games') is not none else '' }}"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Nhóm Giải trí (phút/ngày)</label>
+        <input type="number" id="ent-limit-input" min="0" max="720" value="{{ p.app_group_limits.get('entertainment') if p.app_group_limits.get('entertainment') is not none else '' }}"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Số ngày đệm offline tối đa (4.3)</label>
+        <input type="number" id="offline-grace-input" min="1" max="30" value="{{ p.offline_grace_days }}"
+          class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Hành xử sau khi hết hạn offline</label>
+        <select id="offline-fallback-input" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white">
+          <option value="fail_closed" {{ 'selected' if p.offline_fallback == 'fail_closed' else '' }}>Fail-closed (khóa ngoài học tập)</option>
+          <option value="fail_open" {{ 'selected' if p.offline_fallback == 'fail_open' else '' }}>Fail-open (giữ cảnh báo, cho phép)</option>
+        </select>
+      </div>
     </div>
   </section>
 
+  <!-- 2. Schedule Matrix 7x48 -->
+  <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">2. Lịch tuần cho phép / khóa (ma trận 7×48 · bước 30 phút)</h2>
+        <p class="text-xs text-slate-500">Xanh lá = Cho phép dùng máy · Xám = Khóa máy tự động. Nhấn vào từng ô để bật/tắt.</p>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" onclick="applyMatrixPreset('school')" class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs">Khung giờ học sinh</button>
+        <button type="button" onclick="applyMatrixPreset('strict')" class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs">08:00–20:00</button>
+        <button type="button" onclick="applyMatrixPreset('all')" class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs">Mở cả ngày</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto pb-2">
+      <div class="min-w-[640px] space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 pl-8">
+          <span class="flex-1">00:00</span><span class="flex-1">06:00</span><span class="flex-1">12:00</span><span class="flex-1">18:00</span><span class="text-right">24:00</span>
+        </div>
+        <div id="schedule-matrix-grid" class="space-y-1.5"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Apps SHA-256 + Web 6 Categories -->
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 reveal-item reveal-delay-2">
     <!-- App Rules -->
-    <section class="lg:col-span-7 pro-card rounded-3xl p-6">
-      <h2 class="text-base font-extrabold text-slate-900 mb-4">Quyền chạy ứng dụng & Khung giờ</h2>
-      <div class="space-y-3">
-        {% for app in c.apps %}
-        <div class="p-3.5 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <p class="text-sm font-bold text-slate-900 truncate">{{ app.name }}</p>
-              <span class="tinted-slate px-2 py-0.5 rounded-md text-[10px] font-bold">{{ app.category }}</span>
-            </div>
-            <p class="text-[11px] text-slate-500 mt-0.5">{{ app.schedule }} · <span class="font-mono text-slate-400">sha256:{{ app.hash_short }}</span></p>
+    <section class="lg:col-span-7 pro-card rounded-3xl p-6 space-y-4">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">3. Kiểm soát ứng dụng theo Tiến trình + SHA-256 (F2)</h2>
+        <p class="text-xs text-slate-500">Đổi tên tệp thực thi (vd: notepad.exe → game.exe) vẫn bị nhận diện đúng qua SHA-256.</p>
+      </div>
+      <div id="apps-list-body" class="space-y-2.5"></div>
+
+      <form onsubmit="addAppRule(event)" class="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 space-y-3">
+        <p class="text-xs font-bold text-slate-700">Thêm quy tắc ứng dụng</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input type="text" name="name" required placeholder="Tên hiển thị (VD: Notepad)" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+          <input type="text" name="process_name" required placeholder="Tên tiến trình (VD: notepad.exe)" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
+        </div>
+        <input type="text" name="sha256" placeholder="SHA-256 64 ký tự hex (tuỳ chọn, khuyến nghị để chống đổi tên)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
+        <div class="flex flex-wrap items-center gap-2">
+          <select name="category" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+            <option value="education">education</option>
+            <option value="entertainment">entertainment</option>
+            <option value="games">games</option>
+            <option value="uncategorized">uncategorized</option>
+          </select>
+          <select name="action" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+            <option value="allow">Cho phép</option>
+            <option value="limit">Theo hạn mức</option>
+            <option value="block">Chặn</option>
+          </select>
+          <button type="submit" class="pro-btn pro-btn-accent px-4 py-2 text-xs ml-auto">+ Thêm vào danh sách</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Web Filter 6 categories + Allow/Block lists -->
+    <section class="lg:col-span-5 pro-card rounded-3xl p-6 space-y-4">
+      <h2 class="text-base font-extrabold text-slate-900">4. Lọc web 6 nhóm & SafeSearch (F2)</h2>
+      <div class="space-y-2.5">
+        {% for cat, act in p.category_actions.items() %}
+        <div class="p-3 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-slate-800">{{ category_labels.get(cat, cat) }}</span>
+          <div class="inline-flex p-1 rounded-xl bg-slate-100" data-filter-group>
+            {% for st, lbl, cls in [
+              ('block', 'Chặn', 'bg-rose-600 text-white shadow-sm'),
+              ('limit', 'Hạn chế', 'bg-amber-500 text-white shadow-sm'),
+              ('allow', 'Cho phép', 'bg-emerald-600 text-white shadow-sm')
+            ] %}
+            <button type="button" onclick="setCategoryAction('{{ cat }}', '{{ st }}', this)"
+              class="px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all {{ cls if act == st else 'text-slate-500 hover:text-slate-900' }}">
+              {{ lbl }}
+            </button>
+            {% endfor %}
           </div>
-          <button type="button" class="pro-switch" data-checked="{{ 'true' if app.allowed else 'false' }}"
-            onclick="toggleAppRule(this, '{{ c.id }}', '{{ app.id }}')" aria-label="Bật tắt {{ app.name }}"></button>
         </div>
         {% endfor %}
       </div>
-    </section>
 
-    <!-- Web Category Filter -->
-    <section class="lg:col-span-5 pro-card rounded-3xl p-6 flex flex-col justify-between">
-      <div>
-        <h2 class="text-base font-extrabold text-slate-900 mb-4">Lọc web theo danh mục (DNS)</h2>
-        <div class="space-y-3">
-          {% for f in c.web_filters %}
-          <div class="p-3 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-slate-800">{{ f.name }}</span>
-            <div class="inline-flex p-1 rounded-xl bg-slate-100" data-filter-group>
-              {% for st, lbl, cls in [
-                ('block', 'Chặn', 'bg-rose-600 text-white shadow-sm'),
-                ('limit', 'Hạn chế', 'bg-amber-500 text-white shadow-sm'),
-                ('allow', 'Cho phép', 'bg-emerald-600 text-white shadow-sm')
-              ] %}
-              <button type="button" onclick="setWebFilterState('{{ c.id }}', '{{ f.id }}', '{{ st }}', this)"
-                class="px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-all {{ cls if f.state == st else 'text-slate-500 hover:text-slate-900' }}">
-                {{ lbl }}
-              </button>
-              {% endfor %}
-            </div>
-          </div>
-          {% endfor %}
+      <div class="space-y-3 pt-2 border-t border-slate-200/80">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Ngoại lệ cho phép (mỗi dòng 1 tên miền)</label>
+          <textarea id="domain-allowlist-input" rows="2" placeholder="VD: scratch.mit.edu"
+            class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white">{{ p.domain_allowlist | join('\n') }}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Tên miền chặn riêng (tự bảo vệ miền NT6)</label>
+          <textarea id="domain-blocklist-input" rows="2" placeholder="VD: sim-restricted-01.example"
+            class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white">{{ p.domain_blocklist | join('\n') }}</textarea>
         </div>
       </div>
 
-      <div class="mt-5 pt-4 border-t border-slate-200/80 flex items-center justify-between">
-        <div>
-          <p class="text-xs font-bold text-slate-900">SafeSearch & YouTube Hạn chế</p>
-          <p class="text-[11px] text-slate-500">Ép buộc DNS CNAME an toàn cục bộ.</p>
+      <div class="space-y-3 pt-2 border-t border-slate-200/80">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-xs font-bold text-slate-900">Cưỡng chế SafeSearch DNS</p>
+            <p class="text-[11px] text-slate-500">Ánh xạ Google/Bing/DuckDuckGo/YouTube an toàn.</p>
+          </div>
+          <button type="button" id="toggle-safesearch" class="pro-switch" data-checked="{{ 'true' if p.safesearch else 'false' }}" onclick="toggleBooleanSwitch(this)"></button>
         </div>
-        <button type="button" class="pro-switch" data-checked="{{ 'true' if c.safesearch else 'false' }}"
-          onclick="toggleSafeSearch(this, '{{ c.id }}')" aria-label="SafeSearch"></button>
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-xs font-bold text-slate-900">Chặn DNS-over-HTTPS (DoH)</p>
+            <p class="text-[11px] text-slate-500">Trả NXDOMAIN cho canary & điểm cuối DoH.</p>
+          </div>
+          <button type="button" id="toggle-doh" class="pro-switch" data-checked="{{ 'true' if p.block_doh else 'false' }}" onclick="toggleBooleanSwitch(this)"></button>
+        </div>
       </div>
     </section>
   </div>
+
+  <div class="flex justify-end">
+    <button type="button" onclick="saveFullPolicy()" class="pro-btn pro-btn-primary px-6 py-3 text-sm">
+      <i data-lucide="save" class="w-4 h-4"></i>
+      Lưu & Ký Policy mới
+    </button>
+  </div>
 </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if selected_child %}
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    window.initPolicyEditor({{ selected_child.policy.model_dump(mode="json") | tojson }}, {{ selected_child.id | tojson }});
+  });
+</script>
+{% endif %}
 {% endblock %}

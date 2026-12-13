@@ -1,68 +1,145 @@
 {% extends "parent/base_parent.html" %}
-{% block title %}Thỏa ước gia đình — OpenPact{% endblock %}
+{% block title %}Thỏa ước, Child-View & NT6 — OpenGuard Kids{% endblock %}
 
 {% block content %}
+{% if not selected_child %}
+<div class="pro-card rounded-3xl p-8 text-center">
+  <p class="text-sm font-bold text-slate-900">Chưa có hồ sơ trẻ nào.</p>
+</div>
+{% else %}
 {% set c = selected_child %}
 <div class="space-y-6">
   <div class="reveal-item">
-    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Hồ sơ & Lộ trình tự chủ</span>
-    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Thỏa ước số cùng {{ c.name }}</h1>
-    <p class="text-xs text-slate-500 mt-1">Phần mềm là "giàn giáo tạm thời" — nới dần quyền kiểm soát khi con trưởng thành để hướng tới tự điều chỉnh.</p>
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Thỏa ước minh bạch & Bảo vệ NT6</span>
+    <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hồ sơ {{ c.name }} · Đồng thuận & Phân quyền</h1>
+    <p class="text-xs text-slate-500 mt-1">Chọn nhóm tuổi phù hợp và cấp tài khoản <span class="font-mono">child-view</span> chỉ đọc để con cùng theo dõi.</p>
   </div>
 
-  <!-- 3 Age Autonomy Presets -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-5 reveal-item reveal-delay-1">
-    {% set stages = [
-      ('strict', '6–8 tuổi', 'Chặt chẽ', ['Chỉ ứng dụng học tập', 'Không game trên máy', 'Web allowlist cơ bản', '60–90 phút / ngày']),
-      ('balanced', '9–11 tuổi', 'Cân bằng', ['Học tập + giải trí có hạn', 'Game cuối tuần T7–CN', 'Lọc web theo danh mục', '2 giờ / ngày']),
-      ('guided', '12–14 tuổi', 'Nới dần', ['Tự quản phần lớn thời gian', 'Chỉ chặn nội dung độc hại', 'Báo cáo cùng xem định kỳ', 'Thỏa thuận thời gian linh hoạt'])
-    ] %}
-    {% for key, ages, title, bullets in stages %}
-    {% set active = c.preset == key %}
-    <div class="pro-card rounded-3xl p-6 flex flex-col justify-between {{ 'ring-2 ring-indigo-600' if active else '' }}">
+  <!-- Age Groups -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 reveal-item reveal-delay-1">
+    {% for key, lbl in age_group_labels.items() %}
+    {% set active = c.age_group == key %}
+    <div class="pro-card rounded-3xl p-5 flex flex-col justify-between {{ 'ring-2 ring-indigo-600' if active else '' }}">
       <div>
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-500">{{ ages }}</span>
-          {% if active %}<span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Đang áp dụng</span>{% endif %}
-        </div>
-        <h2 class="text-xl font-extrabold text-slate-900 mt-1">{{ title }}</h2>
-        <ul class="mt-4 space-y-2 text-xs text-slate-600">
-          {% for b in bullets %}
-          <li class="flex items-center gap-2">
-            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
-            <span>{{ b }}</span>
-          </li>
-          {% endfor %}
-        </ul>
+        <span class="text-xs font-bold text-slate-500">{{ key }}</span>
+        <h2 class="text-base font-extrabold text-slate-900 mt-1">{{ lbl }}</h2>
       </div>
-      <button type="button" onclick="applyAgePreset('{{ c.id }}', '{{ key }}')"
-        class="pro-btn {{ 'pro-btn-primary' if active else 'pro-btn-ghost' }} w-full py-2.5 text-xs mt-5">
-        {{ 'Đang dùng gói này' if active else 'Áp dụng gói ' ~ title }}
+      <button type="button" onclick="updateChildAgeGroup('{{ c.id }}', '{{ key }}')"
+        class="pro-btn {{ 'pro-btn-primary' if active else 'pro-btn-ghost' }} w-full py-2 text-xs mt-4">
+        {{ 'Đang áp dụng' if active else 'Chuyển sang nhóm này' }}
       </button>
     </div>
     {% endfor %}
   </div>
 
-  <!-- Consent & Device Pairing Card -->
-  <section class="pro-card rounded-3xl p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5 reveal-item reveal-delay-2">
-    <div class="space-y-1.5">
-      <div class="inline-flex items-center gap-2 text-emerald-700 font-bold text-sm">
-        <i data-lucide="handshake" class="w-5 h-5"></i>
-        Đồng thuận song phương đã ghi nhận
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 reveal-item reveal-delay-2">
+    <!-- Child-view account creation (NT5, F5) -->
+    <section class="lg:col-span-6 pro-card rounded-3xl p-6 space-y-4">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">Tài khoản Child-View cho {{ c.name }} (NT5, F5)</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Trẻ đăng nhập bằng tài khoản này chỉ xem được báo cáo của chính mình, gửi yêu cầu và xem nhật ký thay đổi luật — không sửa được chính sách.</p>
       </div>
-      <p class="text-xs text-slate-600 leading-relaxed max-w-2xl">
-        {{ c.name }} đã được giải thích rõ phần mềm làm gì và đồng ý vào ngày <strong>{{ c.consent_date }}</strong>.
-        Mã ghép nối gia đình: <span class="font-mono font-bold text-indigo-700">{{ family.pairing_code }}</span> · PIN đăng nhập của {{ c.name }}: <span class="font-mono font-bold text-slate-900">{{ c.pin }}</span>.
-      </p>
+
+      {% if viewer_accounts %}
+      <div class="space-y-2">
+        {% for va in viewer_accounts %}
+        <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs">
+          <span class="font-bold text-emerald-900">{{ va.email }}</span>
+          <span class="font-mono text-emerald-700">{{ va.role }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <form onsubmit="submitCreateViewerAccount(event, '{{ c.id }}')" class="space-y-3 pt-2 border-t border-slate-200/70">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input type="text" name="full_name" required placeholder="Tên hiển thị" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+          <input type="email" name="email" required placeholder="Email đăng nhập của con" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+        </div>
+        <input type="password" name="password" minlength="10" required placeholder="Mật khẩu tối thiểu 10 ký tự" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
+        <button type="submit" class="pro-btn pro-btn-accent px-4 py-2 text-xs">Tạo tài khoản Child-View</button>
+      </form>
+    </section>
+
+    <!-- NT6 Always Allowed Domains + Consent Records -->
+    <section class="lg:col-span-6 pro-card rounded-3xl p-6 space-y-4">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">Danh sách miễn chặn vĩnh viễn (NT6)</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Các cổng thông tin trường học, Tổng đài bảo vệ trẻ em 111 và cứu hộ luôn được phép truy cập.</p>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {% for dom in nt6_domains %}
+        <span class="tinted-emerald px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold">{{ dom }}</span>
+        {% endfor %}
+      </div>
+
+      <div class="pt-3 border-t border-slate-200/70 space-y-2">
+        <p class="text-xs font-bold text-slate-700">Lịch sử đồng thuận ghép nối (Nghị định 13/2023):</p>
+        {% if c.devices %}
+          {% for d in c.devices %}
+          <p class="text-xs text-slate-600">• <strong>{{ d.name }}</strong> — ghép ngày {{ d.enrolled_str }} ({{ d.status }})</p>
+          {% endfor %}
+        {% else %}
+          <p class="text-xs text-slate-500">Chưa có thiết bị nào được ghép nối.</p>
+        {% endif %}
+      </div>
+
+      <div class="pt-3 border-t border-slate-200/70 flex justify-end">
+        <button type="button" data-child-id="{{ c.id }}" data-child-name="{{ c.name }}" onclick="deleteChildProfile(this.dataset.childId, this.dataset.childName)" class="pro-btn pro-btn-ghost px-4 py-2 text-xs text-rose-600 hover:bg-rose-50">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          Xóa hồ sơ {{ c.name }}
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Parent TOTP 2FA Security Card (F5 Bonus) -->
+  <section class="pro-card rounded-3xl p-6 space-y-4 reveal-item reveal-delay-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Bảo mật nâng cao (F5 — Điểm cộng)</span>
+        <h2 class="text-base font-extrabold text-slate-900 mt-1.5">Xác thực hai yếu tố TOTP (Authenticator)</h2>
+        <p class="text-xs text-slate-500">Bảo vệ tài khoản Phụ huynh bằng mã 6 chữ số thay đổi mỗi 30 giây (RFC 6238, khóa lưu mã hóa AES-GCM).</p>
+      </div>
+      <span class="px-3 py-1 rounded-full text-xs font-bold {{ 'tinted-emerald' if user.totp_enabled else 'tinted-amber' }}">
+        {{ 'Đang BẬT 2FA' if user.totp_enabled else 'Chưa bật 2FA' }}
+      </span>
     </div>
 
-    {% if family.children | length > 1 %}
-    <button type="button" onclick="deleteChildProfile('{{ c.id }}', '{{ c.name }}')"
-      class="pro-btn pro-btn-ghost px-4 py-2.5 text-xs text-rose-600 hover:bg-rose-50 shrink-0">
-      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-      Xóa hồ sơ này
-    </button>
+    {% if not user.totp_enabled %}
+    <div class="space-y-3 pt-2 border-t border-slate-200/70">
+      <button type="button" onclick="setupTotp2fa()" class="pro-btn pro-btn-primary px-4 py-2 text-xs">
+        <i data-lucide="shield-plus" class="w-3.5 h-3.5"></i>
+        Tạo khóa bí mật TOTP 2FA
+      </button>
+      <div id="totp-setup-box" class="hidden p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+        <p class="text-xs text-slate-700">1. Nhập khóa bí mật sau vào ứng dụng Authenticator (Google/Microsoft Authenticator):</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <code id="totp-secret-code" class="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 font-mono text-xs font-bold text-indigo-900 select-all"></code>
+          <button type="button" onclick="copyText(document.getElementById('totp-secret-code').textContent, 'Đã sao chép khóa TOTP')" class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs">Sao chép khóa</button>
+        </div>
+        <p class="text-[11px] text-slate-500 break-all">URI: <span id="totp-uri-text" class="font-mono"></span></p>
+        <form onsubmit="enableTotp2fa(event)" class="flex flex-wrap items-center gap-2 pt-2">
+          <input type="text" name="code" required maxlength="12" placeholder="Nhập mã 6 số để xác nhận bật 2FA"
+            class="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-mono w-56" />
+          <button type="submit" class="pro-btn pro-btn-accent px-4 py-2 text-xs">Kích hoạt 2FA</button>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <form onsubmit="disableTotp2fa(event)" class="flex flex-wrap items-end gap-3 pt-2 border-t border-slate-200/70">
+      <div>
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Mật khẩu hiện tại</label>
+        <input type="password" name="password" required class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Mã TOTP 6 số hiện tại</label>
+        <input type="text" name="code" required maxlength="12" placeholder="123456" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono" />
+      </div>
+      <button type="submit" class="pro-btn pro-btn-ghost px-4 py-2 text-xs text-rose-600 hover:bg-rose-50">Tắt 2FA</button>
+    </form>
     {% endif %}
   </section>
 </div>
+{% endif %}
 {% endblock %}
