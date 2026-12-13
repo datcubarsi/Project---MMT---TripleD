@@ -14,7 +14,7 @@ from typing import Any
 ALGORITHM = "HMAC-SHA256"
 
 
-def derive_devic_key(device_id: str | bytes) -> bytes:
+def derive_device_key(device_id: str | bytes) -> bytes:
     """
     Chuyển device_id thành bytes và kiểm tra độ dài.
     """
@@ -57,7 +57,7 @@ def sign_policy(device_id: str, child_id: str, version: int, data: dict) -> str:
     Tạo chữ ký HMAC-SHA256 cho Policy.
     """
 
-    secret_bytes = derive_devic_key(device_id)
+    secret_bytes = derive_device_key(device_id)
     policy_bytes = canonical(child_id, version, data)
 
     signature = hmac.new(
