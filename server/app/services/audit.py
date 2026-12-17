@@ -39,7 +39,6 @@ def write_audit(
         target=target,
         old_value=old,
         new_value=new,
-        created_at=utcnow(),
     )
 
     db.add(log)

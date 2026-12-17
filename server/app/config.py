@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     # ==========================================
 
     policy_signing_secret: str = ""
-    master_key = os.getenv("OGK_MASTER_KEY", _DEV_KEY)
+    master_key: str = os.getenv("OGK_MASTER_KEY", _DEV_KEY)
 
     # ==========================================
     # 7. EVENTS - COMMANDS
@@ -74,6 +74,6 @@ class Settings(BaseSettings):
     retention_interval_hours: int = 24
     extra_always_allowed_domains: str = os.getenv("OGK_ALWAYS_ALLOWED", "") #Thêm vào sau
 
-    cors_origins="http://localhost:3000, http://127.0.0.1:5173, http://localhost:5500"
+    cors_origins: str ="http://localhost:3000, http://127.0.0.1:5173, http://localhost:5500"
 
 settings = Settings()

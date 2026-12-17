@@ -3,7 +3,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
-from app.models.child import Child, ChildSupervisor
+from app.models.child import Child
 from app.models.device import Device
 from app.models.user import User, Role
 
