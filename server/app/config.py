@@ -74,4 +74,6 @@ class Settings(BaseSettings):
     retention_interval_hours: int = 24
     extra_always_allowed_domains: str = os.getenv("OGK_ALWAYS_ALLOWED", "") #Thêm vào sau
 
+    cors_origins="http://localhost:3000, http://127.0.0.1:5173, http://localhost:5500"
+
 settings = Settings()
