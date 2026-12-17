@@ -300,9 +300,8 @@
     e.preventDefault();
     const form = e.target;
     try {
-      await apiRequest("POST", `/children/${childId}/child-view-account`, {
+      await apiRequest("POST", `/children/${childId}/view-account`, {
         email: form.email.value.trim(),
-        full_name: form.full_name.value.trim(),
         password: form.password.value,
       });
       window.showToast("Đã tạo tài khoản child-view", form.email.value.trim(), "success");
@@ -314,7 +313,7 @@
 
   window.generateEnrollCode = async function (childId) {
     try {
-      const res = await apiRequest("POST", "/enroll/codes", { child_id: childId });
+      const res = await apiRequest("POST", "/enroll/code", { child_id: childId });
       const codeEl = document.getElementById("enroll-code-value");
       const expEl = document.getElementById("enroll-code-expiry");
       if (codeEl) codeEl.textContent = res.code;
@@ -331,7 +330,7 @@
   window.revokeDevice = async function (deviceId, deviceName) {
     if (!confirm(`Thu hồi thiết bị "${deviceName}"? Mọi token của thiết bị sẽ bị vô hiệu hóa ngay.`)) return;
     try {
-      await apiRequest("POST", `/devices/${deviceId}/revoke`, {});
+      await apiRequest("DELETE", `/enroll/devices/${deviceId}`);
       window.showToast("Đã thu hồi thiết bị", deviceName, "warn");
       setTimeout(() => window.location.reload(), 500);
     } catch (err) {
@@ -341,9 +340,9 @@
 
   window.sendDeviceCommand = async function (deviceId, type, minutes = null, label = "") {
     try {
-      const payload = { type };
+      const payload = { device_id: deviceId, type };
       if (minutes !== null) payload.minutes = minutes;
-      await apiRequest("POST", `/commands/devices/${deviceId}`, payload);
+      await apiRequest("POST", "/commands", payload);
       window.showToast("Đã gửi lệnh tới thiết bị", label || type, "info");
       setTimeout(() => window.location.reload(), 550);
     } catch (err) {
@@ -369,9 +368,10 @@
     const noteEl = document.getElementById(`reply-note-${reqId}`);
     const note = noteEl ? noteEl.value.trim() : "";
     try {
+      const apiDecision = decision === "approved" || decision === "approve" ? "approve" : "deny";
       await apiRequest("POST", `/requests/${reqId}/decide`, {
-        decision,
-        decision_note: note || null,
+        decision: apiDecision,
+        note: note || null,
       });
       window.showToast(
         decision === "approved" ? "Đã duyệt yêu cầu" : "Đã từ chối yêu cầu",
@@ -397,10 +397,12 @@
   window.wipeChildData = async function (childId, childName) {
     if (!confirm(`Xóa toàn bộ dữ liệu hoạt động, yêu cầu và bộ đệm Agent của "${childName}"? Hành động không thể hoàn tác.`)) return;
     try {
-      const res = await apiRequest("DELETE", `/children/${childId}/data`);
+      const res = await apiRequest("DELETE", `/reports/children/${childId}/data`);
+      const eventsDel = res && res.deleted ? res.deleted.events : 0;
+      const devTotal = res ? (res.devices_total || 0) : 0;
       window.showToast(
         "Đã xóa toàn bộ dữ liệu",
-        `Đã xóa ${res.events_deleted} sự kiện và đặt cờ xóa bộ đệm cho ${res.devices_flagged} thiết bị.`,
+        `Đã xóa ${eventsDel} sự kiện và thông báo tới ${devTotal} thiết bị.`,
         "warn"
       );
       setTimeout(() => window.location.reload(), 700);
@@ -649,8 +651,42 @@
       if (graceEl) state.offline_grace_days = parseInt(graceEl.value, 10);
       if (fallbackEl) state.offline_fallback = fallbackEl.value;
 
+      const schedule = (state.schedule_matrix || []).map((row) =>
+        row.map((v) => (v ? "1" : "0")).join("")
+      );
+      const blocked_categories = Object.entries(state.category_actions || {})
+        .filter(([, act]) => act === "block")
+        .map(([cat]) => cat);
+      const category_budgets_min = {};
+      Object.entries(state.app_group_limits || {}).forEach(([cat, val]) => {
+        if (val !== null && val !== "" && !Number.isNaN(Number(val))) {
+          category_budgets_min[cat] = parseInt(val, 10);
+        }
+      });
+      const apps = (state.apps || [])
+        .map((a) => ({
+          name: (a.process_name || a.name || "").trim(),
+          sha256: a.sha256 || null,
+        }))
+        .filter((a) => a.name);
+      const policyPayload = {
+        quota_weekday_min: state.weekday_limit_min,
+        quota_weekend_min: state.weekend_limit_min,
+        schedule,
+        app_mode: "blocklist",
+        apps,
+        blocked_domains: state.domain_blocklist || [],
+        allowed_domains: state.domain_allowlist || [],
+        blocked_categories,
+        category_budgets_min,
+        offline: {
+          mode: state.offline_fallback || "fail_closed",
+          max_days: state.offline_grace_days || 3,
+        },
+      };
+
       try {
-        const out = await apiRequest("PUT", `/policy/children/${childId}`, state);
+        const out = await apiRequest("PUT", `/policy/children/${childId}`, policyPayload);
         window.showToast("Đã lưu chính sách mới", `Phiên bản v${out.version} (đã ký HMAC & ghi AuditLog)`, "success");
         setTimeout(() => window.location.reload(), 600);
       } catch (err) {

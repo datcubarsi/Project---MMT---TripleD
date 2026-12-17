@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.api.commands import command_message
 from app.config import settings
 from app.db import SessionLocal, utcnow
-from app.models import command
+from app.models.command import Command
 from app.security.devices_auth import authenticate_device_token
 from app.services.ws_manager import manager
 from datetime import timedelta
@@ -24,9 +24,9 @@ def _auth(token: str) -> str | None:
 def _pending(device_id: str) -> list[dict]:
     with SessionLocal() as db:
         now = utcnow()
-        cmds = db.scalars(select(command).where(
-            command.device_id == device_id, command.status.in_(("pending", "delivered")),
-            command.created_at > now - timedelta(minutes=settings.command_ttl_min)).order_by(command.created_at)).all()
+        cmds = db.scalars(select(Command).where(
+            Command.device_id == device_id, Command.status.in_(("pending", "delivered")),
+            Command.created_at > now - timedelta(minutes=settings.command_ttl_min)).order_by(Command.created_at)).all()
         for c in cmds:
             if c.delivered_at is None:
                 c.status, c.delivered_at = "delivered", now
@@ -36,7 +36,7 @@ def _pending(device_id: str) -> list[dict]:
 
 def _ack(device_id: str, command_id: str) -> None:
     with SessionLocal() as db:
-        cmd = db.get(command, command_id)
+        cmd = db.get(Command, command_id)
         if cmd is not None and cmd.device_id == device_id and cmd.status != "acked":
             cmd.status, cmd.acked_at = "acked", utcnow()
             db.commit()

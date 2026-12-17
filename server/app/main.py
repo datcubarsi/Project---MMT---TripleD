@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import app.models  # noqa: F401  (đăng ký bảng vào metadata)
-from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports
+from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, web
 from app.config import _DEV_KEY, settings
 from app.db import Base, engine
 from app.services.Retention_job import retention_loop
@@ -59,16 +59,12 @@ def create_app() -> FastAPI:
     )
 
     for r in (auth.router, children.router, enroll.router, policy.router, events.router,
-              commands.router, child_requests.router, reports.router, audit.router, ws_devices.router):
+              commands.router, child_requests.router, reports.router, audit.router, ws_devices.router, web.router):
         application.include_router(r)
 
     @application.get("/health", tags=["meta"])
     def health():
         return {"status": "ok"}
-
-    @application.get("/", include_in_schema=False)
-    def root():
-        return RedirectResponse("/docs")
 
     # Nếu đã có thư mục dashboard/static thì phục vụ luôn tại /static (frontend cùng origin, khỏi cần CORS)
     static_dir = DASHBOARD_DIR / "static"

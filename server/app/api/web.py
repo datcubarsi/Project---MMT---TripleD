@@ -1,0 +1,666 @@
+"""Router giao diện web (Jinja2 SSR): nối trực tiếp dashboard/templates/ với SQLite và các services sẵn có."""
+from __future__ import annotations
+
+import csv
+import re
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from app.api.audit import CHILD_VISIBLE_ACTIONS
+from app.config import settings
+from app.db import get_db, utcnow
+from app.models.audit import AuditLog
+from app.models.child import Child
+from app.models.command import ChildRequest
+from app.models.device import Device
+from app.models.event import Event
+from app.models.user import AuthSession, Role, User
+from app.security.deps import client_ip, hash_token, require_csrf, require_role
+from app.security.ownership import child_for_reader
+from app.services import report as report_svc
+from app.services.audit import write_audit
+from app.services.policy_service import always_allowed_domains, effective_data, get_or_create_policy
+from app.services.ws_manager import manager
+
+router = APIRouter(include_in_schema=False)
+
+_HOST = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$")
+
+PROJECT_DIR = Path(__file__).resolve().parents[3]
+TEMPLATE_DIR = PROJECT_DIR / "dashboard" / "templates"
+CATEGORIES_CSV = Path(__file__).resolve().parents[1] / "data" / "categories.csv"
+
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+
+ALL_CATEGORIES = ("education", "entertainment", "social_media", "games", "inappropriate", "uncategorized")
+
+CATEGORY_LABELS: dict[str, str] = {
+    "education": "Giáo dục & Học tập",
+    "entertainment": "Giải trí",
+    "social_media": "Mạng xã hội",
+    "games": "Trò chơi (Games)",
+    "inappropriate": "Nội dung không phù hợp",
+    "uncategorized": "Chưa phân loại",
+}
+
+AGE_GROUP_LABELS: dict[str, str] = {
+    "6-8": "6–8 tuổi (Chặt chẽ)",
+    "6-11": "6–11 tuổi (Chuẩn mặc định)",
+    "9-11": "9–11 tuổi (Cân bằng)",
+    "12-14": "12–14 tuổi (Nới dần)",
+}
+
+# Lưu tạm self-reflection trong phiên chạy (chưa có bảng DB riêng)
+_REFLECTIONS: dict[str, dict[str, str]] = {}
+
+
+class PolicyView(BaseModel):
+    """View-model cho parent/rules.html (hỗ trợ .model_dump(mode='json'))."""
+
+    weekday_limit_min: int
+    weekend_limit_min: int
+    app_group_limits: dict[str, int | None]
+    offline_grace_days: int
+    offline_fallback: str
+    schedule_matrix: list[list[bool]]
+    apps: list[dict[str, Any]]
+    category_actions: dict[str, str]
+    domain_allowlist: list[str]
+    domain_blocklist: list[str]
+    safesearch: bool = True
+    block_doh: bool = True
+
+
+class WebChildRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["more_time", "false_block"]
+    subject: str | None = Field(None, max_length=253)
+    minutes: int | None = Field(None, ge=5, le=120)
+    message: str | None = Field(None, max_length=200)
+
+
+@lru_cache(maxsize=1)
+def _domain_category_map() -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    if not CATEGORIES_CSV.is_file():
+        return mapping
+    with CATEGORIES_CSV.open("r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            dom = (row.get("domain") or "").strip().lower()
+            cat = (row.get("category") or "uncategorized").strip()
+            if dom:
+                mapping[dom] = cat
+    return mapping
+
+
+def _categorize_domain(domain: str) -> str:
+    dom = (domain or "").strip().lower()
+    cmap = _domain_category_map()
+    if dom in cmap:
+        return cmap[dom]
+    parts = dom.split(".")
+    for i in range(1, len(parts) - 1):
+        parent = ".".join(parts[i:])
+        if parent in cmap:
+            return cmap[parent]
+    return "uncategorized"
+
+
+def _fmt_sec(sec: int | float | None) -> str:
+    s = max(0, int(sec or 0))
+    if s < 60:
+        return f"{s}s"
+    mins = s // 60
+    h, r = divmod(mins, 60)
+    return f"{h}g {r:02d}p" if h else f"{r}p"
+
+
+def _fmt_min(mins: int | None) -> str:
+    m = max(0, int(mins or 0))
+    h, r = divmod(m, 60)
+    return f"{h}g {r:02d}p" if h else f"{r}p"
+
+
+def _fmt_dt(dt: datetime | None) -> str:
+    return dt.strftime("%d/%m %H:%M") if dt else "Chưa có"
+
+
+def _initials(name: str) -> str:
+    parts = [w for w in (name or "").strip().split() if w]
+    return "".join(w[0].upper() for w in parts[-2:]) or "C"
+
+
+def _render(request: Request, name: str, context: dict[str, Any]) -> HTMLResponse:
+    ctx = {
+        "request": request,
+        "fmt_sec": _fmt_sec,
+        "category_labels": CATEGORY_LABELS,
+        "age_group_labels": AGE_GROUP_LABELS,
+        **context,
+    }
+    return templates.TemplateResponse(request=request, name=name, context=ctx)
+
+
+def _get_session_optional(request: Request, db: Session) -> AuthSession | None:
+    token = request.cookies.get(settings.session_cookie_name)
+    if not token:
+        return None
+    sess = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_token(token)))
+    if sess is None or sess.expires_at <= utcnow():
+        return None
+    return sess
+
+
+def _policy_to_view(raw_data: dict[str, Any]) -> PolicyView:
+    eff = effective_data(raw_data)
+    blocked_cats = set(eff.get("blocked_categories", []))
+    budgets = dict(eff.get("category_budgets_min", {}))
+    cat_actions: dict[str, str] = {}
+    for cat in ALL_CATEGORIES:
+        if cat in blocked_cats:
+            cat_actions[cat] = "block"
+        elif cat in budgets:
+            cat_actions[cat] = "limit"
+        else:
+            cat_actions[cat] = "allow"
+
+    sched = eff.get("schedule") or ["1" * 48] * 7
+    matrix = [[ch == "1" for ch in row] for row in sched]
+
+    app_mode = eff.get("app_mode", "blocklist")
+    default_action = "block" if app_mode == "blocklist" else "allow"
+    apps = [
+        {
+            "name": a.get("name", ""),
+            "process_name": a.get("name", ""),
+            "sha256": a.get("sha256"),
+            "category": "uncategorized",
+            "action": default_action,
+        }
+        for a in eff.get("apps", [])
+    ]
+
+    offline = eff.get("offline") or {}
+    return PolicyView(
+        weekday_limit_min=int(eff.get("quota_weekday_min", 90)),
+        weekend_limit_min=int(eff.get("quota_weekend_min", 180)),
+        app_group_limits={
+            "games": budgets.get("games"),
+            "entertainment": budgets.get("entertainment"),
+        },
+        offline_grace_days=int(offline.get("max_days", 3)),
+        offline_fallback=str(offline.get("mode", "fail_closed")),
+        schedule_matrix=matrix,
+        apps=apps,
+        category_actions=cat_actions,
+        domain_allowlist=list(raw_data.get("allowed_domains", [])),
+        domain_blocklist=list(raw_data.get("blocked_domains", [])),
+        safesearch=True,
+        block_doh=True,
+    )
+
+
+def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
+    pol = get_or_create_policy(db, child.id)
+    pol_vm = _policy_to_view(pol.data)
+
+    devices_db = db.scalars(
+        select(Device).where(Device.child_id == child.id).order_by(Device.enrolled_at)
+    ).all()
+    devices_vm = []
+    used_today_sec = 0
+    any_online = False
+    any_locked = False
+    active_count = 0
+    for d in devices_db:
+        online = manager.is_online(d.id)
+        if d.status == "active":
+            active_count += 1
+            used_today_sec += int(d.used_today_sec or 0)
+            any_online = any_online or online
+            any_locked = any_locked or bool(d.locked)
+        devices_vm.append(
+            {
+                "id": d.id,
+                "name": d.name,
+                "status": d.status,
+                "online": online,
+                "locked": bool(d.locked),
+                "used_today_sec": int(d.used_today_sec or 0),
+                "used_today_str": _fmt_sec(d.used_today_sec),
+                "last_seen_str": _fmt_dt(d.last_seen_at),
+                "last_policy_version": int(d.last_policy_version or 0),
+                "clock_skew_sec": int(d.clock_skew_sec or 0),
+                "enrolled_str": _fmt_dt(d.enrolled_at),
+            }
+        )
+
+    reqs_db = db.scalars(
+        select(ChildRequest)
+        .where(ChildRequest.child_id == child.id)
+        .order_by(desc(ChildRequest.created_at))
+        .limit(50)
+    ).all()
+    reqs_vm = [
+        {
+            "id": r.id,
+            "child_id": child.id,
+            "child_name": child.display_name,
+            "child_initials": _initials(child.display_name),
+            "type": r.type,
+            "subject": r.subject,
+            "minutes": r.minutes,
+            "message": r.message,
+            "status": r.status,
+            "decision_note": r.decision_note,
+            "created_at_str": _fmt_dt(r.created_at),
+        }
+        for r in reqs_db
+    ]
+    pending_count = sum(1 for r in reqs_vm if r["status"] == "pending")
+
+    is_weekend = utcnow().weekday() >= 5
+    daily_limit_min = pol_vm.weekend_limit_min if is_weekend else pol_vm.weekday_limit_min
+
+    return {
+        "id": child.id,
+        "name": child.display_name,
+        "initials": _initials(child.display_name),
+        "age_group": "6-11",
+        "age_label": AGE_GROUP_LABELS["6-11"],
+        "active_device_count": active_count,
+        "online": any_online,
+        "locked": any_locked,
+        "paused": False,
+        "paused_until": None,
+        "bonus_min": 0,
+        "used_today_sec": used_today_sec,
+        "used_today_str": _fmt_sec(used_today_sec),
+        "daily_limit_min": daily_limit_min,
+        "daily_limit_str": _fmt_min(daily_limit_min),
+        "policy_version": pol.version,
+        "policy": pol_vm,
+        "devices": devices_vm,
+        "requests": reqs_vm,
+        "pending_count": pending_count,
+        "tasks": [],
+        "pending_tasks_count": 0,
+        "reflection": _REFLECTIONS.get(child.id),
+        "category_split": [],
+    }
+
+
+def _build_report_vm(db: Session, child: Child) -> dict[str, Any]:
+    end = utcnow().date()
+    start, end = report_svc.date_range("week", end)
+    summary = report_svc.build_summary(db, child, start, end)
+
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    in_range = (Event.child_id == child.id, Event.ts >= lo, Event.ts < hi)
+
+    day_col = func.date(Event.ts)
+    blocked_per_day = {
+        str(d): int(c)
+        for d, c in db.execute(
+            select(day_col, func.count(Event.id))
+            .where(*in_range, Event.type.in_(report_svc.BLOCK_TYPES))
+            .group_by(day_col)
+        )
+    }
+    total_events = int(db.scalar(select(func.count(Event.id)).where(*in_range)) or 0)
+
+    daily_series = [
+        {
+            "date": d["date"],
+            "total_sec": d["seconds"],
+            "blocked_count": blocked_per_day.get(d["date"], 0),
+        }
+        for d in summary["daily"]
+    ]
+    today_sec = daily_series[-1]["total_sec"] if daily_series else 0
+    total_sec = sum(d["total_sec"] for d in daily_series)
+
+    top_apps = [
+        {"subject": a["name"], "duration_sec": a["seconds"]}
+        for a in summary["top_apps"]
+    ]
+
+    cat_counts: dict[str, int] = {}
+    top_domains = []
+    for d in summary["top_domains"]:
+        cat = _categorize_domain(d["name"])
+        top_domains.append({"subject": d["name"], "count": d["queries"], "category": cat})
+        cat_counts[cat] = cat_counts.get(cat, 0) + d["queries"]
+
+    total_q = sum(cat_counts.values()) or 1
+    category_breakdown = [
+        {
+            "category": cat,
+            "count": cnt,
+            "pct": round((cnt / total_q) * 100),
+        }
+        for cat, cnt in sorted(cat_counts.items(), key=lambda x: -x[1])
+    ]
+
+    return {
+        "start_date": summary["range"]["start"],
+        "end_date": summary["range"]["end"],
+        "today_duration_sec": today_sec,
+        "total_duration_sec": total_sec,
+        "total_blocked": summary["blocks"]["total"],
+        "blocked_app_count": summary["blocks"]["apps"],
+        "blocked_domain_count": summary["blocks"]["domains"],
+        "total_events": total_events,
+        "daily_series": daily_series,
+        "top_apps": top_apps,
+        "top_domains": top_domains,
+        "category_breakdown": category_breakdown,
+    }
+
+
+def _build_audit_vm(db: Session, child_id: str, is_parent: bool) -> list[dict[str, Any]]:
+    q = (
+        select(AuditLog)
+        .where(AuditLog.target == f"child:{child_id}", AuditLog.action.in_(CHILD_VISIBLE_ACTIONS))
+        .order_by(desc(AuditLog.id))
+        .limit(50)
+    )
+    rows = db.scalars(q).all()
+    return [
+        {
+            "id": r.id,
+            "ts_str": r.ts.strftime("%Y-%m-%d %H:%M"),
+            "action": r.action,
+            "ip": r.ip if is_parent else "",
+            "actor_id": (r.actor_id or "system") if is_parent else "",
+            "old_value": r.old_value,
+            "new_value": r.new_value,
+        }
+        for r in rows
+    ]
+
+
+def _user_vm(user: User) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "totp_enabled": False,
+    }
+
+
+def _parent_base_context(
+    db: Session, sess: AuthSession, active_tab: str, child_id: str | None, fallback_first: bool
+) -> tuple[dict[str, Any], Child | None]:
+    user = sess.user
+    children_db = db.scalars(
+        select(Child).where(Child.parent_id == user.id).order_by(Child.created_at)
+    ).all()
+    children_vm = [_build_child_vm(db, c) for c in children_db]
+    db.commit()  # lưu policy mặc định nếu vừa khởi tạo
+
+    pending_requests = [
+        r for c in children_vm for r in c["requests"] if r["status"] == "pending"
+    ]
+    selected_vm = None
+    selected_db = None
+    if child_id:
+        for vm, raw in zip(children_vm, children_db):
+            if vm["id"] == child_id:
+                selected_vm, selected_db = vm, raw
+                break
+    if selected_vm is None and fallback_first and children_vm:
+        selected_vm, selected_db = children_vm[0], children_db[0]
+
+    ctx = {
+        "user": _user_vm(user),
+        "csrf_token": sess.csrf_token,
+        "active_tab": active_tab,
+        "family": {
+            "parent_name": user.full_name,
+            "email": user.email,
+            "children": children_vm,
+        },
+        "selected_child": selected_vm,
+        "pending_requests": pending_requests,
+        "total_pending_requests": len(pending_requests),
+    }
+    return ctx, selected_db
+
+
+def _child_base_context(
+    db: Session, sess: AuthSession, active_tab: str, child_id: str | None
+) -> tuple[dict[str, Any], Child | None]:
+    user = sess.user
+    if user.role == Role.parent.value:
+        children_db = db.scalars(
+            select(Child).where(Child.parent_id == user.id).order_by(Child.created_at)
+        ).all()
+        children_vm = [_build_child_vm(db, c) for c in children_db]
+        db.commit()
+        target_vm, target_db = None, None
+        if child_id:
+            for vm, raw in zip(children_vm, children_db):
+                if vm["id"] == child_id:
+                    target_vm, target_db = vm, raw
+                    break
+        if target_vm is None and children_vm:
+            target_vm, target_db = children_vm[0], children_db[0]
+        family = {"parent_name": user.full_name, "email": user.email, "children": children_vm}
+    else:
+        target_db = db.get(Child, user.child_id) if user.child_id else None
+        target_vm = _build_child_vm(db, target_db) if target_db else None
+        db.commit()
+        family = {
+            "parent_name": user.full_name,
+            "email": user.email,
+            "children": [target_vm] if target_vm else [],
+        }
+
+    ctx = {
+        "user": _user_vm(user),
+        "csrf_token": sess.csrf_token,
+        "active_tab": active_tab,
+        "family": family,
+        "current_child": target_vm,
+        "total_pending_requests": 0,
+    }
+    return ctx, target_db
+
+
+# ==================== AUTH PAGES ====================
+
+@router.get("/", response_class=HTMLResponse)
+def root_page(request: Request, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is not None:
+        dest = "/child/focus" if sess.user.role == Role.child_view.value else "/parent/overview"
+        return RedirectResponse(dest, status_code=303)
+    return RedirectResponse("/login", status_code=303)
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is not None:
+        dest = "/child/focus" if sess.user.role == Role.child_view.value else "/parent/overview"
+        return RedirectResponse(dest, status_code=303)
+    return _render(
+        request,
+        "auth/login.html",
+        {"csrf_token": "", "min_password_length": settings.min_password_length},
+    )
+
+
+# ==================== PARENT PAGES ====================
+
+@router.get("/parent/overview", response_class=HTMLResponse)
+def parent_overview(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None or sess.user.role != Role.parent.value:
+        return RedirectResponse("/login", status_code=303)
+    ctx, _ = _parent_base_context(db, sess, "overview", child_id, fallback_first=False)
+    return _render(request, "parent/overview.html", ctx)
+
+
+@router.get("/parent/rules", response_class=HTMLResponse)
+def parent_rules(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None or sess.user.role != Role.parent.value:
+        return RedirectResponse("/login", status_code=303)
+    ctx, _ = _parent_base_context(db, sess, "rules", child_id, fallback_first=True)
+    return _render(request, "parent/rules.html", ctx)
+
+
+@router.get("/parent/reports", response_class=HTMLResponse)
+def parent_reports(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None or sess.user.role != Role.parent.value:
+        return RedirectResponse("/login", status_code=303)
+    ctx, selected_db = _parent_base_context(db, sess, "reports", child_id, fallback_first=True)
+    ctx["report"] = _build_report_vm(db, selected_db) if selected_db else None
+    ctx["audit_items"] = _build_audit_vm(db, selected_db.id, is_parent=True) if selected_db else []
+    return _render(request, "parent/reports.html", ctx)
+
+
+@router.get("/parent/pact", response_class=HTMLResponse)
+def parent_pact(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None or sess.user.role != Role.parent.value:
+        return RedirectResponse("/login", status_code=303)
+    ctx, selected_db = _parent_base_context(db, sess, "pact", child_id, fallback_first=True)
+    viewer_accounts = []
+    if selected_db is not None:
+        viewers = db.scalars(
+            select(User).where(User.child_id == selected_db.id, User.role == Role.child_view.value)
+        ).all()
+        viewer_accounts = [{"email": v.email, "role": v.role} for v in viewers]
+    ctx["viewer_accounts"] = viewer_accounts
+    ctx["nt6_domains"] = list(always_allowed_domains())
+    return _render(request, "parent/pact.html", ctx)
+
+
+# ==================== CHILD PAGES ====================
+
+@router.get("/child/focus", response_class=HTMLResponse)
+def child_focus(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx, target_db = _child_base_context(db, sess, "focus", child_id)
+    ctx["report"] = _build_report_vm(db, target_db) if target_db else None
+    return _render(request, "child/focus.html", ctx)
+
+
+@router.get("/child/requests", response_class=HTMLResponse)
+def child_requests_page(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx, _ = _child_base_context(db, sess, "requests", child_id)
+    return _render(request, "child/requests.html", ctx)
+
+
+@router.get("/child/transparency", response_class=HTMLResponse)
+def child_transparency(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx, target_db = _child_base_context(db, sess, "transparency", child_id)
+    ctx["nt6_domains"] = list(always_allowed_domains())
+    ctx["audit_items"] = _build_audit_vm(db, target_db.id, is_parent=False) if target_db else []
+    return _render(request, "child/transparency.html", ctx)
+
+
+@router.get("/child/journal", response_class=HTMLResponse)
+def child_journal(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
+    sess = _get_session_optional(request, db)
+    if sess is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx, target_db = _child_base_context(db, sess, "journal", child_id)
+    if target_db and ctx["current_child"]:
+        rep = _build_report_vm(db, target_db)
+        palette = ["bg-emerald-500", "bg-indigo-500", "bg-amber-400", "bg-rose-400"]
+        ctx["current_child"]["category_split"] = [
+            {
+                "label": CATEGORY_LABELS.get(g["category"], g["category"]),
+                "pct": g["pct"],
+                "color_class": palette[i % len(palette)],
+            }
+            for i, g in enumerate(rep["category_breakdown"][:4])
+        ]
+    return _render(request, "child/journal.html", ctx)
+
+
+@router.post("/child/reflection")
+def child_save_reflection(
+    request: Request,
+    mood: str = Form(...),
+    note: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    sess = _get_session_optional(request, db)
+    if sess is None:
+        return RedirectResponse("/login", status_code=303)
+    _, target_db = _child_base_context(db, sess, "journal", None)
+    if target_db is not None:
+        _REFLECTIONS[target_db.id] = {"mood": mood.strip(), "note": note.strip()}
+    return RedirectResponse("/child/journal", status_code=303)
+
+
+@router.post("/requests/children/{child_id}", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_csrf)])
+def create_child_web_request(
+    child_id: str,
+    body: WebChildRequestIn,
+    request: Request,
+    user: User = Depends(require_role("parent", "child-view")),
+    db: Session = Depends(get_db),
+):
+    """Cho phép trẻ gửi yêu cầu ngay trên giao diện web (khi chưa chạy agent)."""
+    child = child_for_reader(db, user, child_id)
+    device = db.scalar(
+        select(Device).where(Device.child_id == child.id, Device.status == "active").order_by(Device.enrolled_at)
+    )
+    if device is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Hồ sơ này chưa có thiết bị nào được ghép nối (hãy tạo/seed thiết bị trước).",
+        )
+    subject = (body.subject or "").strip().lower().rstrip(".") if body.type == "false_block" else None
+    if body.type == "false_block" and not _HOST.match(subject or ""):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Vui lòng nhập tên miền hợp lệ (VD: scratch.mit.edu, không gồm https://).",
+        )
+
+    req = ChildRequest(
+        child_id=child.id,
+        device_id=device.id,
+        type=body.type,
+        subject=subject,
+        minutes=(body.minutes or 15) if body.type == "more_time" else None,
+        message=body.message,
+    )
+    db.add(req)
+    db.flush()
+    write_audit(
+        db,
+        action="request.create",
+        ip=client_ip(request),
+        actor_id=user.id,
+        target=f"child:{child.id}",
+        new={"request_id": req.id, "type": req.type, "subject": subject},
+    )
+    db.commit()
+    return {"id": req.id, "status": req.status}
