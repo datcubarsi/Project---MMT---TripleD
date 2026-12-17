@@ -1,302 +1,81 @@
-
+"""Điểm vào của server: đăng ký router, CORS cho frontend, header bảo mật, phục vụ file tĩnh của dashboard."""
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Depends
-from fastapi.responses import RedirectResponse, HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
-from app.api import auth
+import app.models  # noqa: F401  (đăng ký bảng vào metadata)
+from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports
+from app.config import _DEV_KEY, settings
 from app.db import Base, engine
+from app.services.Retention_job import retention_loop
+from app.ws import devices as ws_devices
 
-# Import models để SQLAlchemy nhận diện và tạo các bảng
-import app.models.audit
-import app.models.child
-import app.models.command
-import app.models.device
-import app.models.event
-import app.models.policy
-import app.models.user
+log = logging.getLogger("ogk")
 
-from app.security.deps import require_role
+# server/app/main.py -> thư mục gốc dự án là 2 cấp trên server/; dashboard nằm ở <gốc>/dashboard
+DASHBOARD_DIR = Path(__file__).resolve().parents[2] / "dashboard"
 
 
-# =====================================================
-# 1. CONFIGURATION
-# =====================================================
-
-# Cấu trúc thư mục:
-#
-# Project/
-# ├── dashboard/
-# │   ├── static/
-# │   └── templates/
-# │
-# └── server/
-#     └── app/
-#         └── main.py
-
-PROJECT_DIR = Path(__file__).resolve().parents[2]
-
-DASHBOARD_DIR = PROJECT_DIR / "dashboard"
-TEMPLATE_DIR = DASHBOARD_DIR / "templates"
-STATIC_DIR = DASHBOARD_DIR / "static"
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if settings.master_key == _DEV_KEY:
+        log.warning("Đang dùng OGK_MASTER_KEY mặc định (chỉ dành cho dev). Production bắt buộc đặt khóa riêng.")
+    Base.metadata.create_all(engine)  # giai đoạn đầu; về sau thay bằng Alembic migration
+    task = asyncio.create_task(retention_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
-# =====================================================
-# 2. DATABASE
-# =====================================================
+def create_app() -> FastAPI:
+    application = FastAPI(title="OGK-Server", lifespan=lifespan)
 
-Base.metadata.create_all(bind=engine)
+    @application.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Cache-Control", "no-store")  # dữ liệu của trẻ không được cache
+        if settings.cookie_secure:
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return resp
 
-
-# =====================================================
-# 3. CREATE FASTAPI APP
-# =====================================================
-
-app = FastAPI(
-    title="OGK-Server", 
-    description="Backend API for OpenPact",
-    version="1.0.0"
-)
-
-
-# =====================================================
-# 4. CONNECT FRONTEND STATIC FILES
-# =====================================================
-
-templates = Jinja2Templates(
-    directory=str(TEMPLATE_DIR)
-)
-
-app.mount(
-    "/static",
-    StaticFiles(directory=str(STATIC_DIR),
-                check_dir=True),
-    name="static"
-)
-
-
-# =====================================================
-# 5. CONNECT AUTH API
-# =====================================================
-
-app.include_router(auth.router)
-
-
-# =====================================================
-# 6. COMMON TEMPLATE CONTEXT
-# =====================================================
-
-def get_common_context(
-    request: Request,
-    role: str,
-    active_tab: str
-):
-    return {
-        "request": request,
-        "role": role,
-        "active_tab": active_tab,
-
-        # Dữ liệu giao diện mặc định
-        "family": {},
-        "selected_child": {},
-        "current_child": {},
-        "children": [],
-
-        "pending_requests": [],
-        "total_pending_requests": 0,
-
-        "notifications": [],
-    }
-
-
-# =====================================================
-# 7. HOME AND LOGIN PAGE
-# =====================================================
-
-@app.get("/", include_in_schema=False)
-async def home():
-    return RedirectResponse(url="/login")
-
-
-@app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(
-        "auth/login.html",
-        {
-            "request": request
-        }
+    # Thêm SAU middleware ở trên để CORS nằm ngoài cùng (cả phản hồi lỗi cũng có header CORS)
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,            # không dùng "*" vì cần allow_credentials (cookie phiên)
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
     )
 
+    for r in (auth.router, children.router, enroll.router, policy.router, events.router,
+              commands.router, child_requests.router, reports.router, audit.router, ws_devices.router):
+        application.include_router(r)
 
-# =====================================================
-# 8. PARENT PAGES
-# =====================================================
+    @application.get("/health", tags=["meta"])
+    def health():
+        return {"status": "ok"}
 
-@app.get(
-    "/parent/overview",
-    response_class=HTMLResponse
-)
-async def parent_overview(
-    request: Request,
-    user=Depends(require_role("parent"))
-):
-    context = get_common_context(
-        request,
-        role="parent",
-        active_tab="overview"
-    )
+    @application.get("/", include_in_schema=False)
+    def root():
+        return RedirectResponse("/docs")
 
-    return templates.TemplateResponse(
-        "parent/overview.html",
-        context
-    )
+    # Nếu đã có thư mục dashboard/static thì phục vụ luôn tại /static (frontend cùng origin, khỏi cần CORS)
+    static_dir = DASHBOARD_DIR / "static"
+    if static_dir.is_dir():
+        application.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    return application
 
 
-@app.get(
-    "/parent/pact",
-    response_class=HTMLResponse
-)
-async def parent_pact(
-    request: Request,
-    user=Depends(require_role("parent"))
-):
-    context = get_common_context(
-        request,
-        role="parent",
-        active_tab="pact"
-    )
-
-    return templates.TemplateResponse(
-        "parent/pact.html",
-        context
-    )
-
-
-@app.get(
-    "/parent/reports",
-    response_class=HTMLResponse
-)
-async def parent_reports(
-    request: Request,
-    user=Depends(require_role("parent"))
-):
-    context = get_common_context(
-        request,
-        role="parent",
-        active_tab="reports"
-    )
-
-    return templates.TemplateResponse(
-        "parent/reports.html",
-        context
-    )
-
-
-@app.get(
-    "/parent/rules",
-    response_class=HTMLResponse
-)
-async def parent_rules(
-    request: Request,
-    user=Depends(require_role("parent"))
-):
-    context = get_common_context(
-        request,
-        role="parent",
-        active_tab="rules"
-    )
-
-    return templates.TemplateResponse(
-        "parent/rules.html",
-        context
-    )
-
-
-# =====================================================
-# 9. CHILD PAGES
-# =====================================================
-
-# Tạm thời chỉ phục vụ giao diện.
-# Chưa có API xác thực tài khoản trẻ nên chưa bảo vệ
-# các route này bằng role child.
-
-@app.get(
-    "/child/focus",
-    response_class=HTMLResponse
-)
-async def child_focus(request: Request):
-    context = get_common_context(
-        request,
-        role="child",
-        active_tab="focus"
-    )
-
-    return templates.TemplateResponse(
-        "child/focus.html",
-        context
-    )
-
-
-@app.get(
-    "/child/journal",
-    response_class=HTMLResponse
-)
-async def child_journal(request: Request):
-    context = get_common_context(
-        request,
-        role="child",
-        active_tab="journal"
-    )
-
-    return templates.TemplateResponse(
-        "child/journal.html",
-        context
-    )
-
-
-@app.get(
-    "/child/requests",
-    response_class=HTMLResponse
-)
-async def child_requests(request: Request):
-    context = get_common_context(
-        request,
-        role="child",
-        active_tab="requests"
-    )
-
-    return templates.TemplateResponse(
-        "child/requests.html",
-        context
-    )
-
-
-@app.get(
-    "/child/transparency",
-    response_class=HTMLResponse
-)
-async def child_transparency(request: Request):
-    context = get_common_context(
-        request,
-        role="child",
-        active_tab="transparency"
-    )
-
-    return templates.TemplateResponse(
-        "child/transparency.html",
-        context
-    )
-
-
-# =====================================================
-# 10. HEALTH CHECK
-# =====================================================
-
-@app.get("/health")
-async def health_check():
-    return {
-        "status": "ok",
-        "message": "OGK Server is running"
-    }
+app = create_app()
