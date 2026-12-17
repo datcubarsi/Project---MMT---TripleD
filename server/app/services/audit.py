@@ -34,7 +34,7 @@ def write_audit(
 
     log = AuditLog(
         action=action,
-        ip=ip,
+        ip=ip or "unknown",
         actor_id=actor_id,
         target=target,
         old_value=old,

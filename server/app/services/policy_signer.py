@@ -25,10 +25,11 @@ def derive_device_key(device_id: str | bytes) -> bytes:
     if not isinstance(device_id, bytes):
         raise TypeError("device_id phải có kiểu str hoặc bytes.")
 
-    if len(device_id) < 32:
-        raise ValueError("device_id phải có ít nhất 32 bytes.")
+    if not device_id:
+        raise ValueError("device_id không được rỗng.")
 
-    return hmac.new(settings.master_key.encode(), device_id, hashlib.sha256).digest()
+    secret = getattr(settings, "policy_signing_secret", "") or getattr(settings, "master_key", "")
+    return hmac.new(secret.encode(), b"policy-signing-v1:" + device_id, hashlib.sha256).digest()
 
 #đảm bảo Server và Agent có thể tạo ra cùng một chuỗi byte từ cùng một nội dung Policy.
 def canonical(child_id: str, version: int, data: dict) -> bytes:

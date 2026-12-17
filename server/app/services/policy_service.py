@@ -9,7 +9,7 @@ from app.config import settings
 from app.db import utcnow
 from app.models.policy import Policy
 
-Category = Literal["education", "entertainment", "social", "games", "age_inappropriate", "uncategorized"]
+Category = Literal["education", "entertainment", "social_media", "games", "inappropriate", "uncategorized"]
 
 _HOST = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$")
 _APP = re.compile(r"^[A-Za-z0-9._ \-]{1,100}$")
@@ -17,7 +17,18 @@ _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
 # NT6: luôn được phép, không ai (kể cả phụ huynh) chặn được. Cần đối chiếu lại tên miền thực tế trước khi nộp
 # và thêm cổng thông tin trường học qua biến môi trường OGK_ALWAYS_ALLOWED.
-_BUILTIN_ALWAYS_ALLOWED = ("tongdai111.vn",)
+_BUILTIN_ALWAYS_ALLOWED = (
+    "tongdai111.vn",
+    "treem.gov.vn",
+    "moet.gov.vn",
+    "moh.gov.vn",
+    "chinhphu.vn",
+    "hcm.edu.vn",
+    "hanoi.edu.vn",
+    "danang.edu.vn",
+    "vnedu.vn",
+    "smas.edu.vn",
+)
 
 
 def always_allowed_domains() -> tuple[str, ...]:
@@ -76,7 +87,7 @@ class PolicyData(BaseModel):
     blocked_domains: list[str] = Field(default_factory=list, max_length=5000)
     allowed_domains: list[str] = Field(default_factory=list, max_length=2000)
     # Mặc định cho trẻ 6-11 tuổi: chặn mạng xã hội và nội dung không phù hợp lứa tuổi
-    blocked_categories: list[Category] = Field(default_factory=lambda: ["social", "age_inappropriate"])
+    blocked_categories: list[Category] = Field(default_factory=lambda: ["social_media", "inappropriate"])
     category_budgets_min: dict[Category, int] = Field(default_factory=dict)  # ví dụ {"games": 45}
     offline: OfflinePolicy = Field(default_factory=OfflinePolicy)
 
