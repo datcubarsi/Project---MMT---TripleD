@@ -93,7 +93,7 @@ def _domain_category_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
     if not CATEGORIES_CSV.is_file():
         return mapping
-    with CATEGORIES_CSV.open("r", encoding="utf-8") as f:
+    with CATEGORIES_CSV.open("r", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             dom = (row.get("domain") or "").strip().lower()
             cat = (row.get("category") or "uncategorized").strip()

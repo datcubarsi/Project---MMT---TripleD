@@ -1,0 +1,148 @@
+"""Ứng dụng khay hệ thống (System Tray) chạy ở phiên người dùng để hiển thị trạng thái minh bạch cho trẻ.
+
+Tính năng:
+- Hiển thị biểu tượng khiên OpenPact đổi màu theo trạng thái (xanh: bình thường, cam: sắp hết giờ, đỏ: đang khóa, xám: ngoại tuyến).
+- Tooltip cập nhật liên tục thời gian còn lại trong ngày.
+- Hiện thông báo (notification) khi sắp hết giờ, nhận lệnh từ bố/mẹ hoặc có trang/app bị chặn.
+- Lối tắt mở màn hình minh bạch (`transparency.py`), xin thêm giờ hoặc báo chặn nhầm.
+- Tự động fallback sang mở thẳng cửa sổ minh bạch nếu môi trường chưa cài `pystray`.
+"""
+from __future__ import annotations
+
+import logging
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+
+import httpx
+from PIL import Image, ImageDraw
+
+from ogk_agent.tray_ui.transparency import format_duration, open_transparency_window
+
+log = logging.getLogger("ogk_agent.tray")
+
+
+def _make_shield_icon(color: str) -> Image.Image:
+    """Vẽ biểu tượng khiên OpenPact 64×64 bằng Pillow (không cần file .ico ngoài)."""
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    shield = [(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)]
+    draw.polygon(shield, fill=color, outline="#ffffff")
+    draw.ellipse((24, 22, 40, 38), fill="#ffffff")
+    return img
+
+
+class TrayApp:
+    """Quản lý biểu tượng System Tray kết nối tới `service.py` qua Local IPC."""
+
+    def __init__(self, ipc_url: str = "http://127.0.0.1:47831", *, poll_interval_sec: float = 5.0) -> None:
+        self.ipc_url = ipc_url.rstrip("/")
+        self.poll_interval_sec = poll_interval_sec
+        self._stop = threading.Event()
+        self._icon: Any = None
+        self._status_text = "OpenPact — Đang kết nối..."
+
+    def _launch_transparency(self, initial_tab: int = 0) -> None:
+        # Mở cửa sổ Tkinter ở tiến trình con để tránh xung đột vòng lặp UI với pystray
+        code = (
+            "from ogk_agent.tray_ui.transparency import open_transparency_window; "
+            f"open_transparency_window({self.ipc_url!r}, initial_tab={int(initial_tab)})"
+        )
+        subprocess.Popen([sys.executable, "-c", code])
+
+    def _quick_request_more_time(self, minutes: int = 15) -> None:
+        try:
+            with httpx.Client(base_url=self.ipc_url, timeout=5.0) as client:
+                resp = client.post(
+                    "/requests",
+                    json={"type": "more_time", "minutes": minutes, "message": "Con xin thêm giờ từ khay hệ thống"},
+                )
+                if resp.status_code < 400:
+                    self._notify("Đã gửi yêu cầu", f"Đã gửi yêu cầu xin thêm {minutes} phút tới bố/mẹ.")
+                else:
+                    err = resp.json().get("error", f"HTTP {resp.status_code}")
+                    self._notify("Không thể gửi yêu cầu", str(err))
+        except Exception as exc:
+            self._notify("Lỗi kết nối", f"Không kết nối được dịch vụ OpenPact: {exc}")
+
+    def _notify(self, title: str, message: str) -> None:
+        if self._icon is not None:
+            try:
+                self._icon.notify(message, title)
+            except Exception as exc:
+                log.debug("Không hiện được tray notification: %s", exc)
+
+    def _poll_loop(self) -> None:
+        with httpx.Client(base_url=self.ipc_url, timeout=3.0) as client:
+            while not self._stop.is_set():
+                try:
+                    st = client.get("/status").json()
+                    q = st.get("quota") or {}
+                    rem = int(q.get("remaining_sec", 0))
+                    locked = bool(q.get("locked", False))
+                    online = bool(st.get("online", False))
+
+                    if locked:
+                        color = "#dc2626"  # Đỏ: đang khóa
+                        self._status_text = "OpenPact — Thiết bị đang tạm khóa"
+                    elif not online:
+                        color = "#64748b"  # Xám: ngoại tuyến
+                        self._status_text = f"OpenPact (Ngoại tuyến) — Còn {format_duration(rem)}"
+                    elif rem <= 15 * 60:
+                        color = "#d97706"  # Cam: sắp hết giờ
+                        self._status_text = f"OpenPact — Sắp hết giờ (còn {format_duration(rem)})"
+                    else:
+                        color = "#16a34a"  # Xanh: bình thường
+                        self._status_text = f"OpenPact — Còn lại {format_duration(rem)}"
+
+                    if self._icon is not None:
+                        self._icon.icon = _make_shield_icon(color)
+                        self._icon.title = self._status_text
+
+                    notifs = client.get("/notifications").json().get("items") or []
+                    for item in notifs:
+                        self._notify(item.get("title", "OpenPact"), item.get("body", ""))
+                except Exception:
+                    self._status_text = "OpenPact — Chưa kết nối được Agent Service"
+                    if self._icon is not None:
+                        self._icon.icon = _make_shield_icon("#64748b")
+                        self._icon.title = self._status_text
+
+                self._stop.wait(timeout=self.poll_interval_sec)
+
+    def run(self) -> None:
+        try:
+            import pystray  # type: ignore[import-not-found]
+        except ImportError:
+            log.warning("Chưa cài `pystray` -> mở trực tiếp cửa sổ minh bạch Tkinter.")
+            open_transparency_window(ipc_url=self.ipc_url)
+            return
+
+        menu = pystray.Menu(
+            pystray.MenuItem(lambda _item: self._status_text, lambda: None, enabled=False),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Mở màn hình minh bạch", lambda: self._launch_transparency(0), default=True),
+            pystray.MenuItem("Xin thêm 15 phút", lambda: self._quick_request_more_time(15)),
+            pystray.MenuItem("Báo trang bị chặn nhầm", lambda: self._launch_transparency(3)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Đóng biểu tượng khay", self.stop),
+        )
+        self._icon = pystray.Icon("OpenPactAgent", _make_shield_icon("#16a34a"), self._status_text, menu)
+        poller = threading.Thread(target=self._poll_loop, name="ogk-tray-poller", daemon=True)
+        poller.start()
+        try:
+            self._icon.run()
+        finally:
+            self._stop.set()
+            poller.join(timeout=2.0)
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._icon is not None:
+            self._icon.stop()
+
+
+def run_tray(ipc_url: str = "http://127.0.0.1:47831") -> None:
+    TrayApp(ipc_url=ipc_url).run()

@@ -1,0 +1,606 @@
+"""Windows Service chính của OGK Agent, bộ điều phối `AgentRuntime`, Local IPC và CLI debug.
+
+Hỗ trợ 2 chế độ vận hành:
+1. Windows Service thật qua `pywin32` (`install` / `start` / `stop` / `remove`).
+2. Chế độ console (`python -m ogk_agent.service run` / `enroll` / `tray` / `transparency`) để cài đặt & debug.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import http.server
+import json
+import logging
+import signal
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+
+from ogk_agent import __version__
+from ogk_agent.config import AgentConfig, load_config
+from ogk_agent.dns_proxy.blocklist import BlocklistManager, DomainDecision
+from ogk_agent.dns_proxy.proxy import LocalDNSProxy
+from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
+from ogk_agent.enforcer.app_control import AppController
+from ogk_agent.enforcer.policy import PolicyEnforcer
+from ogk_agent.enforcer.quota import QuotaEnforcer
+from ogk_agent.security.dpapi import CredentialStore
+from ogk_agent.storage.sqlite_cache import SQLiteCache
+from ogk_agent.sync.client import ServerClient
+from ogk_agent.sync.heartbeat import HeartbeatWorker
+from ogk_agent.sync.offline_queue import EventQueue
+from ogk_agent.sync.websocket import WebSocketWorker
+
+log = logging.getLogger("ogk_agent.service")
+
+
+class _LocalIPCServer:
+    """HTTP server nhẹ chỉ lắng nghe trên loopback `127.0.0.1` để Tray UI (Session 1) nói chuyện với Service (Session 0)."""
+
+    def __init__(self, runtime: "AgentRuntime", host: str, port: int) -> None:
+        self.runtime = runtime
+        self.host = host
+        self.port = int(port)
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        runtime = self.runtime
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return  # Giữ log gọn gàng
+
+            def _send_json(self, code: int, payload: Any) -> None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:  # noqa: N802
+                path = urlparse(self.path).path
+                if path == "/status":
+                    self._send_json(200, runtime.get_status_snapshot())
+                elif path == "/policy":
+                    self._send_json(200, runtime.get_transparency_snapshot())
+                elif path == "/notifications":
+                    self._send_json(200, {"items": runtime.drain_notifications()})
+                elif path == "/requests":
+                    try:
+                        reqs = runtime.client.get_my_requests() if runtime.client.is_enrolled else []
+                        self._send_json(200, {"items": reqs})
+                    except Exception as exc:
+                        self._send_json(502, {"error": f"Không tải được danh sách yêu cầu: {exc}"})
+                else:
+                    self._send_json(404, {"error": "Not found"})
+
+            def do_POST(self) -> None:  # noqa: N802
+                path = urlparse(self.path).path
+                if path != "/requests":
+                    self._send_json(404, {"error": "Not found"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    raw = self.rfile.read(min(length, 16384))
+                    body = json.loads(raw.decode("utf-8"))
+                    created = runtime.submit_child_request(
+                        req_type=str(body.get("type", "")),
+                        subject=body.get("subject"),
+                        minutes=body.get("minutes"),
+                        message=body.get("message"),
+                    )
+                    self._send_json(201, created)
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+
+        try:
+            self._server = http.server.ThreadingHTTPServer((self.host, self.port), Handler)
+            self.port = self._server.server_address[1]
+        except OSError as exc:
+            log.warning("Không thể mở Local IPC tại %s:%d (%s)", self.host, self.port, exc)
+            return False
+
+        self._thread = threading.Thread(target=self._server.serve_forever, name="ogk-ipc", daemon=True)
+        self._thread.start()
+        log.info("Local IPC lắng nghe tại http://%s:%d", self.host, self.port)
+        return True
+
+    def stop(self) -> None:
+        if self._server is not None:
+            try:
+                self._server.shutdown()
+                self._server.server_close()
+            except Exception:
+                pass
+            self._server = None
+        if self._thread:
+            self._thread.join(timeout=3.0)
+            self._thread = None
+
+
+class AgentRuntime:
+    """Bộ điều phối trung tâm kết nối toàn bộ các module của OGK Agent."""
+
+    def __init__(
+        self,
+        config: AgentConfig,
+        *,
+        machine_dpapi: bool = False,
+        http_transport: Any | None = None,
+    ) -> None:
+        self.config = config
+        self.cache = SQLiteCache(config.db_path)
+        self.cred_store = CredentialStore(config.credentials_path, machine_scope=machine_dpapi)
+        self.client = ServerClient(config, self.cred_store, transport=http_transport)
+
+        self._notif_lock = threading.Lock()
+        self._notifications: collections.deque[dict[str, str]] = collections.deque(maxlen=50)
+        self._stop_event = threading.Event()
+        self.revoked: bool = False
+
+        # 1. Chính sách
+        self.policy = PolicyEnforcer(self.cache)
+
+        # 2. Hàng đợi sự kiện ngoại tuyến
+        self.event_queue = EventQueue(
+            self.cache,
+            self.client,
+            policy_id_provider=lambda: self.policy.policy_id,
+            flush_interval_sec=config.event_flush_interval_sec,
+            max_batch=config.events_max_batch,
+            max_queue=config.events_max_queue,
+            on_revoked=self.handle_revoked,
+        )
+
+        # 3. Bộ lọc DNS + SafeSearch
+        self.blocklist = BlocklistManager(
+            categories_csv=config.categories_csv,
+            doh_endpoints_txt=config.doh_endpoints_txt,
+            block_doh=config.block_doh,
+        )
+        self.safesearch = SafeSearchEnforcer(
+            enabled=config.safesearch_enabled,
+            upstream_dns=config.upstream_dns,
+        )
+
+        # 4. Hạn mức & Khóa thiết bị
+        self.quota = QuotaEnforcer(
+            self.cache,
+            self.policy,
+            tick_sec=config.quota_tick_sec,
+            idle_threshold_sec=config.idle_threshold_sec,
+            enforce_os_lock=config.enforce_os_lock,
+            on_event=self._emit_event,
+            on_notify=self.push_notification,
+            on_exhausted_categories=self.blocklist.set_exhausted_categories,
+        )
+
+        # 5. Kiểm soát ứng dụng
+        self.app_control = AppController(
+            scan_interval_sec=config.app_scan_interval_sec,
+            enforce_kill=config.enforce_app_kill,
+            on_event=self._emit_event,
+            on_blocked=self._on_app_blocked,
+        )
+
+        # 6. DNS Proxy cục bộ
+        self.dns_proxy = LocalDNSProxy(
+            self.blocklist,
+            self.safesearch,
+            host=config.dns_host,
+            port=config.dns_port,
+            upstream_dns=config.upstream_dns,
+            configure_system_dns=config.configure_system_dns,
+            on_domain_allowed=self._on_domain_allowed,
+            on_domain_blocked=self._on_domain_blocked,
+        )
+
+        # Kết nối phân phối policy xuống các module thực thi
+        self.policy.subscribe(self._on_policy_updated)
+
+        # 7. Đồng bộ Heartbeat & WebSocket
+        self.heartbeat = HeartbeatWorker(
+            self.cache,
+            self.client,
+            status_provider=self._heartbeat_status,
+            on_policy_fetched=self._apply_fetched_policy,
+            on_command=self.handle_command,
+            on_revoked=self.handle_revoked,
+            interval_sec=config.heartbeat_interval_sec,
+        )
+        self.websocket = WebSocketWorker(
+            config,
+            self.cache,
+            self.client,
+            on_command=self.handle_command,
+            on_policy_changed=lambda _ver: self.heartbeat.sync_policy(force=False),
+            on_revoked=self.handle_revoked,
+        )
+
+        # 8. Local IPC cho Tray UI
+        self.ipc = _LocalIPCServer(self, config.ipc_host, config.ipc_port)
+
+    # ---------- Callbacks nội bộ ----------
+
+    def _emit_event(self, event_type: str, subject: str, duration_sec: int = 0) -> None:
+        self.event_queue.enqueue(event_type, subject, duration_sec=duration_sec)
+
+    def push_notification(self, title: str, body: str) -> None:
+        with self._notif_lock:
+            self._notifications.append(
+                {
+                    "ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+                    "title": title,
+                    "body": body,
+                }
+            )
+
+    def drain_notifications(self) -> list[dict[str, str]]:
+        with self._notif_lock:
+            items = list(self._notifications)
+            self._notifications.clear()
+            return items
+
+    def _on_policy_updated(self, data: dict[str, Any], version: int) -> None:
+        self.blocklist.update_policy(data)
+        self.app_control.update_policy(data)
+        log.info("Đã phân phối chính sách version=%d xuống DNS Proxy & App Control.", version)
+
+    def _apply_fetched_policy(self, resp: dict[str, Any]) -> bool:
+        creds = self.client.credentials
+        if creds is None:
+            return False
+        return self.policy.apply_remote_policy(resp, creds.device_key)
+
+    def _on_domain_allowed(self, domain: str, category: str) -> None:
+        self.event_queue.enqueue("domain_query", domain, duration_sec=0)
+        self.quota.record_category_activity(category)
+
+    def _on_domain_blocked(self, domain: str, decision: DomainDecision) -> None:
+        self.event_queue.enqueue("blocked_domain", domain, duration_sec=0)
+        self.cache.record_block("domain", domain, decision.reason)
+        if decision.reason != "doh_bypass":
+            self.push_notification(
+                "Trang web đã bị chặn",
+                f"Tên miền {domain} bị chặn theo quy tắc ({decision.reason}). Con có thể báo chặn nhầm trong màn hình minh bạch.",
+            )
+
+    def _on_app_blocked(self, name: str, reason: str) -> None:
+        self.cache.record_block("app", name, reason)
+        self.push_notification(
+            "Ứng dụng đã bị chặn",
+            f"Ứng dụng {name} không nằm trong danh sách được phép sử dụng ({reason}).",
+        )
+
+    def _heartbeat_status(self) -> dict[str, Any]:
+        q = self.quota.get_status()
+        return {
+            "policy_version": self.policy.version,
+            "used_today_sec": q["used_today_sec"],
+            "locked": q["locked"],
+        }
+
+    # ---------- Xử lý lệnh từ phụ huynh & yêu cầu từ trẻ ----------
+
+    def handle_command(self, cmd: dict[str, Any]) -> None:
+        ctype = str(cmd.get("command") or cmd.get("type") or "").strip().lower()
+        payload = cmd.get("payload") or {}
+        log.info("Thực thi lệnh từ phụ huynh: %s (payload=%s)", ctype, payload)
+
+        if ctype == "lock":
+            self.quota.apply_lock("parent_lock")
+        elif ctype == "unlock":
+            self.quota.apply_unlock()
+        elif ctype == "add_time":
+            minutes = int(payload.get("minutes") or 15)
+            self.quota.apply_add_time(minutes)
+        else:
+            log.warning("Bỏ qua lệnh không xác định: %r", ctype)
+
+    def submit_child_request(
+        self,
+        *,
+        req_type: str,
+        subject: str | None = None,
+        minutes: int | None = None,
+        message: str | None = None,
+    ) -> dict[str, Any]:
+        if not self.client.is_enrolled:
+            raise RuntimeError("Thiết bị chưa được ghép đôi với tài khoản phụ huynh.")
+        created = self.client.create_child_request(
+            req_type,
+            subject=subject,
+            minutes=minutes,
+            message=message,
+        )
+        subj = subject if req_type == "false_block" and subject else f"more_time_{minutes or 15}m"
+        self.event_queue.enqueue("unlock_request", subj, duration_sec=0)
+        return created
+
+    def handle_revoked(self) -> None:
+        if self.revoked:
+            return
+        self.revoked = True
+        log.warning("Thiết bị đã bị gỡ khỏi tài khoản phụ huynh -> xóa khóa bí mật và dừng thực thi.")
+        self.push_notification("Thiết bị đã được gỡ", "Phụ huynh đã gỡ liên kết thiết bị này khỏi OpenPact.")
+        self.cred_store.clear()
+        self.cache.clear_policy()
+        self._stop_event.set()
+
+    # ---------- Dữ liệu cho Tray UI / Transparency ----------
+
+    def get_status_snapshot(self) -> dict[str, Any]:
+        creds = self.client.credentials
+        q = self.quota.get_status()
+        return {
+            "agent_version": __version__,
+            "enrolled": creds is not None,
+            "revoked": self.revoked,
+            "device_id": creds.device_id if creds else None,
+            "child_id": creds.child_id if creds else None,
+            "device_name": creds.device_name if creds else None,
+            "server_url": creds.server_url if creds else self.config.server_url,
+            "online": self.heartbeat.online or self.websocket.connected,
+            "ws_connected": self.websocket.connected,
+            "policy_version": self.policy.version,
+            "pending_events": self.cache.pending_event_count(),
+            "quota": q,
+        }
+
+    def get_transparency_snapshot(self) -> dict[str, Any]:
+        return {
+            "version": self.policy.version,
+            "updated_at": self.policy.updated_at,
+            "data": self.policy.data,
+            "recent_blocks": self.cache.list_recent_blocks(limit=30),
+        }
+
+    # ---------- Vòng đời Start / Stop ----------
+
+    def start(self, *, start_ws: bool = True, start_ipc: bool = True) -> None:
+        creds = self.client.credentials
+        if creds is None:
+            log.warning("Agent chưa ghép đôi! Hãy chạy lệnh `enroll` trước để kết nối với server.")
+        else:
+            self.policy.load_cached(creds.device_key)
+
+        self.cache.prune_processed_commands(keep_days=7)
+
+        if self.config.enable_dns_proxy:
+            self.dns_proxy.start()
+        self.quota.start()
+        self.app_control.start()
+        self.event_queue.start()
+        self.heartbeat.start()
+        if start_ws:
+            self.websocket.start()
+        if start_ipc:
+            self.ipc.start()
+
+        log.info("OGK Agent v%s đã khởi động xong.", __version__)
+
+    def stop(self) -> None:
+        log.info("Đang dừng OGK Agent an toàn...")
+        self._stop_event.set()
+        self.ipc.stop()
+        self.websocket.stop()
+        self.heartbeat.stop()
+        self.app_control.stop()
+        self.quota.stop()
+        self.dns_proxy.stop()
+        if not self.revoked:
+            self.event_queue.flush_all()
+        self.event_queue.stop()
+        self.client.close()
+        self.cache.close()
+        log.info("OGK Agent đã dừng hoàn toàn.")
+
+    def wait_forever(self) -> None:
+        while not self._stop_event.is_set():
+            self._stop_event.wait(timeout=1.0)
+
+
+# ---------- Windows Service (pywin32) ----------
+
+try:
+    import servicemanager  # type: ignore[import-not-found]
+    import win32event  # type: ignore[import-not-found]
+    import win32service  # type: ignore[import-not-found]
+    import win32serviceutil  # type: ignore[import-not-found]
+
+    _HAS_PYWIN32 = True
+except ImportError:
+    _HAS_PYWIN32 = False
+
+
+if _HAS_PYWIN32:
+
+    class OGKAgentWindowsService(win32serviceutil.ServiceFramework):
+        _svc_name_ = "OGKAgentService"
+        _svc_display_name_ = "OpenPact (OGK) Parental Protection Agent"
+        _svc_description_ = "Thực thi chính sách an toàn trực tuyến, lọc DNS và quản lý thời lượng minh bạch cho trẻ."
+
+        def __init__(self, args: Any) -> None:
+            super().__init__(args)
+            self._hwait_stop = win32event.CreateEvent(None, 0, 0, None)
+            self._runtime: AgentRuntime | None = None
+
+        def SvcStop(self) -> None:  # noqa: N802
+            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+            if self._runtime:
+                self._runtime.stop()
+            win32event.SetEvent(self._hwait_stop)
+
+        def SvcDoRun(self) -> None:  # noqa: N802
+            servicemanager.LogMsg(
+                servicemanager.EVENTLOG_INFORMATION_TYPE,
+                servicemanager.PYS_SERVICE_STARTED,
+                (self._svc_name_, ""),
+            )
+            cfg = load_config()
+            self._runtime = AgentRuntime(cfg, machine_dpapi=True)
+            self._runtime.start()
+            win32event.WaitForSingleObject(self._hwait_stop, win32event.INFINITE)
+
+
+# ---------- CLI Entry Point ----------
+
+def _setup_logging(verbose: bool = False) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+
+    # Hỗ trợ các lệnh Windows Service chuẩn của pywin32 (install / start / stop / remove / debug)
+    if args_list and args_list[0] in ("install", "update", "remove", "start", "stop", "restart", "debug"):
+        if not _HAS_PYWIN32:
+            print("Lỗi: Cần cài đặt `pywin32` (`pip install pywin32`) để quản lý Windows Service.")
+            return 1
+        win32serviceutil.HandleCommandLine(OGKAgentWindowsService, argv=[sys.argv[0], *args_list])
+        return 0
+
+    parser = argparse.ArgumentParser(prog="ogk_agent", description="OGK Agent — OpenPact Windows Client")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Bật log chi tiết (DEBUG)")
+    parser.add_argument("--data-dir", default=None, help="Thư mục lưu dữ liệu cục bộ của agent")
+
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_enroll = sub.add_parser("enroll", help="Ghép đôi máy tính với tài khoản phụ huynh bằng mã 8 ký tự")
+    p_enroll.add_argument("--server", required=True, help="URL OGK Server (VD: http://127.0.0.1:8000)")
+    p_enroll.add_argument("--code", required=True, help="Mã ghép đôi 8 ký tự phụ huynh vừa tạo")
+    p_enroll.add_argument("--name", default=None, help="Tên hiển thị cho thiết bị")
+    p_enroll.add_argument("--machine-scope", action="store_true", help="Mã hóa DPAPI cấp máy (dùng cho Windows Service)")
+
+    p_run = sub.add_parser("run", help="Chạy OGK Agent ở chế độ console (tiện debug/demo)")
+    p_run.add_argument("--server", default=None, help="Ghi đè URL server")
+    p_run.add_argument("--dns-port", type=int, default=None, help="Cổng DNS proxy cục bộ (mặc định 53)")
+    p_run.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC (mặc định 47831)")
+    p_run.add_argument("--no-dns", action="store_true", help="Tắt DNS proxy cục bộ")
+    p_run.add_argument("--system-dns", action="store_true", help="Tự trỏ DNS Windows sang 127.0.0.1 (cần quyền Admin)")
+    p_run.add_argument("--enforce-lock", action="store_true", help="Gọi LockWorkStation() thật khi khóa máy")
+    p_run.add_argument("--tray", action="store_true", help="Tự mở kèm giao diện System Tray / Minh bạch cho trẻ")
+
+    p_tray = sub.add_parser("tray", help="Mở biểu tượng khay hệ thống (System Tray) cho trẻ")
+    p_tray.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC kết nối với Agent")
+
+    p_trans = sub.add_parser("transparency", help="Mở trực tiếp cửa sổ minh bạch cho trẻ")
+    p_trans.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC kết nối với Agent")
+
+    p_dns = sub.add_parser("test-dns", help="Gửi truy vấn kiểm thử trực tiếp tới DNS Proxy cục bộ")
+    p_dns.add_argument("domains", nargs="+", help="Danh sách tên miền cần kiểm thử (VD: facebook.com dns.google)")
+    p_dns.add_argument("--host", default="127.0.0.1", help="IP DNS Proxy (mặc định 127.0.0.1)")
+    p_dns.add_argument("--port", type=int, default=5353, help="Cổng DNS Proxy (mặc định 5353)")
+
+    ns = parser.parse_args(args_list)
+    _setup_logging(ns.verbose)
+
+    if ns.cmd == "test-dns":
+        import dns.message
+        import dns.query
+        import dns.rcode
+        import dns.rdatatype
+
+        for dom in ns.domains:
+            q = dns.message.make_query(dom, dns.rdatatype.A)
+            try:
+                resp = dns.query.udp(q, ns.host, port=ns.port, timeout=3.0)
+                code = dns.rcode.to_text(resp.rcode())
+                if resp.rcode() == dns.rcode.NXDOMAIN:
+                    print(f"[CHẶN - NXDOMAIN]  {dom}")
+                else:
+                    answers = [rr.to_text() for rr in resp.answer]
+                    summary = " | ".join(answers) if answers else "(không có bản ghi A)"
+                    print(f"[CHO PHÉP - {code}] {dom}  ->  {summary}")
+            except Exception as exc:
+                print(f"[LỖI KẾT NỐI]      {dom}  ->  {exc}")
+        return 0
+
+    cfg = load_config(data_dir=ns.data_dir, server_url=getattr(ns, "server", None))
+
+    if ns.cmd == "enroll":
+        import httpx
+
+        store = CredentialStore(cfg.credentials_path, machine_scope=bool(ns.machine_scope))
+        client = ServerClient(cfg, store)
+        try:
+            creds = client.enroll_claim(ns.code, device_name=ns.name, server_url=ns.server)
+            print(f"Ghép đôi thành công! device_id={creds.device_id} | child_id={creds.child_id}")
+            return 0
+        except httpx.HTTPStatusError as exc:
+            try:
+                detail = exc.response.json().get("detail", exc.response.text)
+            except Exception:
+                detail = exc.response.text
+            print(f"Ghép đôi thất bại (HTTP {exc.response.status_code}): {detail}")
+            return 1
+        except httpx.RequestError as exc:
+            print(f"Không kết nối được tới server {ns.server}: {exc}")
+            return 1
+        finally:
+            client.close()
+
+    if ns.cmd == "run":
+        if ns.dns_port is not None:
+            cfg.dns_port = ns.dns_port
+        if ns.ipc_port is not None:
+            cfg.ipc_port = ns.ipc_port
+        if ns.no_dns:
+            cfg.enable_dns_proxy = False
+        if ns.system_dns:
+            cfg.configure_system_dns = True
+        if ns.enforce_lock:
+            cfg.enforce_os_lock = True
+
+        runtime = AgentRuntime(cfg)
+
+        def _sig_handler(_signum: int, _frame: Any) -> None:
+            runtime._stop_event.set()
+
+        signal.signal(signal.SIGINT, _sig_handler)
+        signal.signal(signal.SIGTERM, _sig_handler)
+
+        runtime.start()
+        tray_proc = None
+        if ns.tray:
+            import subprocess
+
+            tray_proc = subprocess.Popen(
+                [sys.executable, "-m", "ogk_agent.service", "tray", "--ipc-port", str(runtime.ipc.port)]
+            )
+        try:
+            runtime.wait_forever()
+        finally:
+            if tray_proc is not None and tray_proc.poll() is None:
+                tray_proc.terminate()
+            runtime.stop()
+        return 0
+
+    if ns.cmd == "tray":
+        from ogk_agent.tray_ui.tray import run_tray
+
+        port = ns.ipc_port or cfg.ipc_port
+        run_tray(ipc_url=f"http://{cfg.ipc_host}:{port}")
+        return 0
+
+    if ns.cmd == "transparency":
+        from ogk_agent.tray_ui.transparency import open_transparency_window
+
+        port = ns.ipc_port or cfg.ipc_port
+        open_transparency_window(ipc_url=f"http://{cfg.ipc_host}:{port}")
+        return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
