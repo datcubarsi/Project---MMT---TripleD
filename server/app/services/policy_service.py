@@ -7,7 +7,19 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import utcnow
+from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.policy import Policy
+
+AGE_GROUP_DEFAULTS: dict[str, dict[str, int]] = {
+    "6-8": {"daily_limit_min": 60, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "9-11": {"daily_limit_min": 90, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "12-14": {"daily_limit_min": 120, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "15-17": {"daily_limit_min": 150, "quota_weekday_min": 120, "quota_weekend_min": 180},
+}
+
+
+def defaults_for_age_group(age_group: str | None) -> dict[str, int]:
+    return AGE_GROUP_DEFAULTS.get(age_group or "", AGE_GROUP_DEFAULTS[DEFAULT_AGE_GROUP])
 
 Category = Literal["education", "entertainment", "social_media", "games", "inappropriate", "uncategorized"]
 
@@ -117,8 +129,12 @@ class PolicyData(BaseModel):
         return v
 
 
-def default_policy_data() -> dict:
-    return PolicyData().model_dump()
+def default_policy_data(age_group: str | None = None) -> dict:
+    d = defaults_for_age_group(age_group)
+    return PolicyData(
+        quota_weekday_min=d["quota_weekday_min"],
+        quota_weekend_min=d["quota_weekend_min"],
+    ).model_dump()
 
 
 def _covered(domain: str, parent: str) -> bool:
@@ -139,10 +155,13 @@ def effective_data(data: dict) -> dict:
     return out
 
 
-def get_or_create_policy(db: Session, child_id: str) -> Policy:
+def get_or_create_policy(db: Session, child_id: str, age_group: str | None = None) -> Policy:
     pol = db.get(Policy, child_id)
     if pol is None:
-        pol = Policy(child_id=child_id, version=1, data=default_policy_data(), updated_at=utcnow())
+        if age_group is None:
+            child = db.get(Child, child_id)
+            age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
+        pol = Policy(child_id=child_id, version=1, data=default_policy_data(age_group), updated_at=utcnow())
         db.add(pol)
         db.flush()
     return pol

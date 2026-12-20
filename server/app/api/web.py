@@ -19,7 +19,7 @@ from app.api.audit import CHILD_VISIBLE_ACTIONS
 from app.config import settings
 from app.db import get_db, utcnow
 from app.models.audit import AuditLog
-from app.models.child import Child
+from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.command import ChildRequest
 from app.models.device import Device
 from app.models.event import Event
@@ -28,8 +28,14 @@ from app.security.deps import client_ip, hash_token, require_csrf, require_role
 from app.security.ownership import child_for_reader
 from app.services import report as report_svc
 from app.services.audit import write_audit
-from app.services.policy_service import always_allowed_domains, effective_data, get_or_create_policy
-from app.services.ws_manager import manager
+from app.services.policy_service import (
+    AGE_GROUP_DEFAULTS,
+    always_allowed_domains,
+    defaults_for_age_group,
+    effective_data,
+    get_or_create_policy,
+)
+from app.services.ws_manager import manager, request_heartbeat_sync
 
 router = APIRouter(include_in_schema=False)
 
@@ -53,10 +59,10 @@ CATEGORY_LABELS: dict[str, str] = {
 }
 
 AGE_GROUP_LABELS: dict[str, str] = {
-    "6-8": "6–8 tuổi",
-    "6-11": "6–11 tuổi",
-    "9-11": "9–11 tuổi",
-    "12-14": "12–14 tuổi",
+    "6-8": "6 – 8 tuổi",
+    "9-11": "9 – 11 tuổi",
+    "12-14": "12 – 14 tuổi",
+    "15-17": "15 – 17 tuổi",
 }
 
 # Lưu tạm self-reflection trong phiên chạy (chưa có bảng DB riêng)
@@ -145,6 +151,7 @@ def _render(request: Request, name: str, context: dict[str, Any]) -> HTMLRespons
         "fmt_sec": _fmt_sec,
         "category_labels": CATEGORY_LABELS,
         "age_group_labels": AGE_GROUP_LABELS,
+        "age_group_defaults": AGE_GROUP_DEFAULTS,
         **context,
     }
     return templates.TemplateResponse(request=request, name=name, context=ctx)
@@ -268,15 +275,15 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
     ]
     pending_count = sum(1 for r in reqs_vm if r["status"] == "pending")
 
-    is_weekend = utcnow().weekday() >= 5
-    daily_limit_min = pol_vm.weekend_limit_min if is_weekend else pol_vm.weekday_limit_min
+    age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
+    daily_limit_min = defaults_for_age_group(age_group)["daily_limit_min"]
 
     return {
         "id": child.id,
         "name": child.display_name,
         "initials": _initials(child.display_name),
-        "age_group": "6-11",
-        "age_label": AGE_GROUP_LABELS["6-11"],
+        "age_group": age_group,
+        "age_label": AGE_GROUP_LABELS[age_group],
         "active_device_count": active_count,
         "online": any_online,
         "locked": any_locked,
@@ -510,6 +517,16 @@ def parent_overview(request: Request, child_id: str | None = None, db: Session =
     sess = _get_session_optional(request, db)
     if sess is None or sess.user.role != Role.parent.value:
         return RedirectResponse("/login", status_code=303)
+    if child_id:
+        child = db.get(Child, child_id)
+        if child is not None and child.parent_id == sess.user.id:
+            dev_ids = list(
+                db.scalars(
+                    select(Device.id).where(Device.child_id == child.id, Device.status == "active")
+                ).all()
+            )
+            if dev_ids and request_heartbeat_sync(dev_ids, timeout_sec=1.0) > 0:
+                db.expire_all()
     ctx, _ = _parent_base_context(db, sess, "overview", child_id, fallback_first=False)
     return _render(request, "parent/overview.html", ctx)
 

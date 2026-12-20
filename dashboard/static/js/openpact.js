@@ -244,7 +244,7 @@
     const email = form.email.value.trim();
     const password = form.password.value;
     const child_name = form.child_name ? form.child_name.value.trim() : "";
-    const age_group = form.age_group ? form.age_group.value : "6-11";
+    const age_group = form.age_group ? form.age_group.value : "9-11";
     try {
       await apiRequest("POST", "/auth/register", { email, full_name, password });
       const loginData = await apiRequest("POST", "/auth/login", { email, password });
