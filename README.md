@@ -38,7 +38,7 @@ python -m pip install -r requirements.txt -r agent\requirements.txt
 
 ---
 
-## 2. Trường hợp A — Chạy Server và Agent trên CÙNG 1 MÁY
+## 2. Trường hợp A — Chạy Server và Agent trên CÙNG 1 MÁY (KHUYẾN KHÍCH)
 
 Phù hợp để tự chạy thử, kiểm tra tính năng hoặc demo nhanh trên 1 laptop.
 
