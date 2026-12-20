@@ -8,7 +8,7 @@
       </div>
       <div class="hidden sm:block">
         <div class="flex items-center gap-1.5">
-          <span class="text-sm font-extrabold tracking-tight-pro text-slate-900 leading-none">OpenGuard Kids</span>
+          <span class="text-sm font-extrabold tracking-tight-pro text-slate-900 leading-none">OpenPact</span>
           <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md {{ 'tinted-indigo' if role == 'parent' else 'tinted-emerald' }}">
             {{ 'Phụ huynh' if role == 'parent' else (current_child.name if current_child else 'Con') }}
           </span>
@@ -23,10 +23,10 @@
       {% if role == 'parent' %}
         {% set q = ('?child_id=' ~ selected_child.id) if selected_child else '' %}
         {% set nav_items = [
-          ('overview', 'Tổng quan & Thiết bị', '/parent/overview' ~ q),
-          ('rules', 'Quy tắc & Lịch 7×48', '/parent/rules' ~ q),
-          ('reports', 'Báo cáo & Audit', '/parent/reports' ~ q),
-          ('pact', 'Thỏa ước & NT6', '/parent/pact' ~ q)
+          ('overview', 'Tổng quan', '/parent/overview' ~ q),
+          ('rules', 'Quy tắc & Lịch', '/parent/rules' ~ q),
+          ('reports', 'Báo cáo & Nhật ký', '/parent/reports' ~ q),
+          ('pact', 'Thỏa ước', '/parent/pact' ~ q)
         ] %}
       {% else %}
         {% set cq = ('?child_id=' ~ current_child.id) if (user.role == 'parent' and current_child) else '' %}
@@ -60,10 +60,8 @@
           class="hidden absolute right-0 mt-2.5 w-56 glass-nav rounded-2xl p-2 shadow-xl z-50">
           <p class="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">Phông nền</p>
           {% set themes = [
-            ('aurora', 'Cực Quang Sương Mai', 'from-indigo-400 via-sky-300 to-emerald-300'),
-            ('dawn', 'Bình Minh Lụa Ấm', 'from-orange-400 via-rose-300 to-amber-200'),
-            ('nordic', 'Sương Hồ Bắc Âu', 'from-sky-400 via-indigo-300 to-teal-300'),
-            ('forest', 'Rừng Sương Mờ', 'from-emerald-400 via-lime-300 to-teal-300')
+            ('light', 'Sáng', 'from-white via-sky-50 to-slate-100'),
+            ('dark', 'Tối', 'from-slate-950 via-slate-900 to-indigo-950')
           ] %}
           {% for tid, tname, tgrad in themes %}
           <button type="button" data-theme-option="{{ tid }}" onclick="setAuroraTheme('{{ tid }}')"

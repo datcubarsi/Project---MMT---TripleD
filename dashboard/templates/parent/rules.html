@@ -1,5 +1,5 @@
 {% extends "parent/base_parent.html" %}
-{% block title %}Quy tắc & Lịch tuần 7×48 — OpenGuard Kids{% endblock %}
+{% block title %}Quy tắc & Lịch tuần — OpenGuard Kids{% endblock %}
 
 {% block content %}
 {% if not selected_child %}
@@ -13,13 +13,12 @@
 <div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
     <div>
-      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Chính sách cho {{ c.name }} ({{ c.age_label }}) · v{{ c.policy_version }}</span>
-      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hạn mức, Lịch tuần 7×48, App SHA-256 & Lọc DNS</h1>
-      <p class="text-xs text-slate-500 mt-1">Mọi chỉnh sửa sẽ tăng version, ký HMAC-SHA256 và ghi nhận vào AuditLog (F4, NT5).</p>
+      <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Chính sách cho {{ c.name }}· v{{ c.policy_version }}</span>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hạn mức, lịch tuần</h1>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <button type="button" onclick="openModal('modal-block-preview')" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">
-        Xem màn hình chặn NT4
+        Xem màn hình chặn
       </button>
       <button type="button" onclick="saveFullPolicy()" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs">
         <i data-lucide="save" class="w-4 h-4"></i>
@@ -30,7 +29,7 @@
 
   <!-- 1. Daily Quota Weekday vs Weekend + Group Limits + Offline Policy -->
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
-    <h2 class="text-base font-extrabold text-slate-900 mb-4">1. Ngân sách thời gian & Chế độ ngoại tuyến (F1, 4.3)</h2>
+    <h2 class="text-base font-extrabold text-slate-900 mb-4">Ngân sách thời gian & Chế độ ngoại tuyến</h2>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">Ngày thường T2–T6 (phút/ngày)</label>
@@ -53,7 +52,7 @@
           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
       </div>
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">Số ngày đệm offline tối đa (4.3)</label>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Số ngày đệm offline tối đa</label>
         <input type="number" id="offline-grace-input" min="1" max="30" value="{{ p.offline_grace_days }}"
           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums bg-white" />
       </div>
@@ -71,8 +70,19 @@
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-1">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
-        <h2 class="text-base font-extrabold text-slate-900">2. Lịch tuần cho phép / khóa (ma trận 7×48 · bước 30 phút)</h2>
-        <p class="text-xs text-slate-500">Xanh lá = Cho phép dùng máy · Xám = Khóa máy tự động. Nhấn vào từng ô để bật/tắt.</p>
+        <h2 class="text-base font-extrabold text-slate-900">Lịch tuần cho phép / khóa</h2>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+            <span class="font-medium text-slate-700">Cho phép</span>
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="h-2.5 w-2.5 rounded-full bg-slate-300"></span>
+            <span class="font-medium text-slate-700">Khóa máy tự động</span>
+          </span>
+          <span class="hidden text-slate-300 sm:inline">|</span>
+          <span class="italic text-slate-400">Nhấn vào từng ô để bật/tắt.</span>
+        </div>
       </div>
       <div class="flex flex-wrap gap-1.5">
         <button type="button" onclick="applyMatrixPreset('school')" class="pro-btn pro-btn-ghost px-3 py-1.5 text-xs">Khung giờ học sinh</button>
@@ -95,8 +105,8 @@
     <!-- App Rules -->
     <section class="lg:col-span-7 pro-card rounded-3xl p-6 space-y-4">
       <div>
-        <h2 class="text-base font-extrabold text-slate-900">3. Kiểm soát ứng dụng theo Tiến trình + SHA-256 (F2)</h2>
-        <p class="text-xs text-slate-500">Đổi tên tệp thực thi (vd: notepad.exe → game.exe) vẫn bị nhận diện đúng qua SHA-256.</p>
+        <h2 class="text-base font-extrabold text-slate-900">Kiểm soát ứng dụng</h2>
+        <p class="text-xs text-slate-500">Đổi tên tệp thực thi (vd: notepad.exe → game.exe) vẫn bị nhận diện đúng.</p>
       </div>
       <div id="apps-list-body" class="space-y-2.5"></div>
 
@@ -106,7 +116,7 @@
           <input type="text" name="name" required placeholder="Tên hiển thị (VD: Notepad)" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white" />
           <input type="text" name="process_name" required placeholder="Tên tiến trình (VD: notepad.exe)" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
         </div>
-        <input type="text" name="sha256" placeholder="SHA-256 64 ký tự hex (tuỳ chọn, khuyến nghị để chống đổi tên)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
+        <input type="text" name="sha256" placeholder="Điền ngẫu nhiên 64 ký tự (0-9 | a-f)" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white" />
         <div class="flex flex-wrap items-center gap-2">
           <select name="category" class="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
             <option value="education">education</option>
@@ -126,7 +136,7 @@
 
     <!-- Web Filter 6 categories + Allow/Block lists -->
     <section class="lg:col-span-5 pro-card rounded-3xl p-6 space-y-4">
-      <h2 class="text-base font-extrabold text-slate-900">4. Lọc web 6 nhóm & SafeSearch (F2)</h2>
+      <h2 class="text-base font-extrabold text-slate-900">Lọc web</h2>
       <div class="space-y-2.5">
         {% for cat, act in p.category_actions.items() %}
         <div class="p-3 rounded-2xl bg-white/80 border border-slate-200/80 flex items-center justify-between gap-2">
@@ -154,7 +164,7 @@
             class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white">{{ p.domain_allowlist | join('\n') }}</textarea>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Tên miền chặn riêng (tự bảo vệ miền NT6)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Tên miền chặn riêng</label>
           <textarea id="domain-blocklist-input" rows="2" placeholder="VD: sim-restricted-01.example"
             class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white">{{ p.domain_blocklist | join('\n') }}</textarea>
         </div>
@@ -163,15 +173,15 @@
       <div class="space-y-3 pt-2 border-t border-slate-200/80">
         <div class="flex items-center justify-between">
           <div>
-            <p class="text-xs font-bold text-slate-900">Cưỡng chế SafeSearch DNS</p>
-            <p class="text-[11px] text-slate-500">Ánh xạ Google/Bing/DuckDuckGo/YouTube an toàn.</p>
+            <p class="text-xs font-bold text-slate-900">Tìm kiếm an toàn</p>
+            <p class="text-[11px] text-slate-500">Luôn ẩn nội dung nhạy cảm trên Google, Bing, DuckDuckGo và YouTube. Trẻ không thể tự tắt.</p>
           </div>
           <button type="button" id="toggle-safesearch" class="pro-switch" data-checked="{{ 'true' if p.safesearch else 'false' }}" onclick="toggleBooleanSwitch(this)"></button>
         </div>
         <div class="flex items-center justify-between">
           <div>
-            <p class="text-xs font-bold text-slate-900">Chặn DNS-over-HTTPS (DoH)</p>
-            <p class="text-[11px] text-slate-500">Trả NXDOMAIN cho canary & điểm cuối DoH.</p>
+            <p class="text-xs font-bold text-slate-900">Chống vượt rào bộ lọc web</p>
+            <p class="text-[11px] text-slate-500">Ngăn trình duyệt dùng kết nối DNS ẩn danh để lách qua các quy tắc chặn.</p>
           </div>
           <button type="button" id="toggle-doh" class="pro-switch" data-checked="{{ 'true' if p.block_doh else 'false' }}" onclick="toggleBooleanSwitch(this)"></button>
         </div>
@@ -182,7 +192,7 @@
   <div class="flex justify-end">
     <button type="button" onclick="saveFullPolicy()" class="pro-btn pro-btn-primary px-6 py-3 text-sm">
       <i data-lucide="save" class="w-4 h-4"></i>
-      Lưu & Ký Policy mới
+      Lưu & ký chính sách mới
     </button>
   </div>
 </div>

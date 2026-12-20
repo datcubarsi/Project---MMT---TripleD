@@ -53,10 +53,10 @@ CATEGORY_LABELS: dict[str, str] = {
 }
 
 AGE_GROUP_LABELS: dict[str, str] = {
-    "6-8": "6–8 tuổi (Chặt chẽ)",
-    "6-11": "6–11 tuổi (Chuẩn mặc định)",
-    "9-11": "9–11 tuổi (Cân bằng)",
-    "12-14": "12–14 tuổi (Nới dần)",
+    "6-8": "6–8 tuổi",
+    "6-11": "6–11 tuổi",
+    "9-11": "9–11 tuổi",
+    "12-14": "12–14 tuổi",
 }
 
 # Lưu tạm self-reflection trong phiên chạy (chưa có bảng DB riêng)

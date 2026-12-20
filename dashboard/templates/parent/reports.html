@@ -11,14 +11,14 @@
 <div class="space-y-6">
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
     <div>
-      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng (NT5, F3)</span>
-      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hoạt động 7 ngày & Nhật ký kiểm toán của {{ c.name }}</h1>
+      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng</span>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hoạt động 7 ngày & nhật ký kiểm toán của {{ c.name }}</h1>
       <p class="text-xs text-slate-500 mt-1">Tự động xóa sau 90 ngày. {{ c.name }} xem được chính xác cùng số liệu và nhật ký này qua tài khoản child-view.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <a href="/reports/children/{{ c.id }}/export.csv?days=7" class="pro-btn pro-btn-ghost px-4 py-2 text-xs">
         <i data-lucide="download" class="w-3.5 h-3.5"></i>
-        Xuất CSV (F3)
+        Xuất CSV
       </a>
       <button type="button" data-child-id="{{ c.id }}" data-child-name="{{ c.name }}" onclick="wipeChildData(this.dataset.childId, this.dataset.childName)" class="pro-btn pro-btn-ghost px-4 py-2 text-xs text-rose-600 hover:bg-rose-50">
         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -74,7 +74,7 @@
   <!-- Top 10 Apps + Top 10 Domains + Category Breakdown -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 reveal-item reveal-delay-2">
     <section class="pro-card rounded-3xl p-6">
-      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 ứng dụng (F3)</h2>
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 ứng dụng</h2>
       {% if report.top_apps %}
       <div class="space-y-2.5">
         {% for item in report.top_apps %}
@@ -90,7 +90,7 @@
     </section>
 
     <section class="pro-card rounded-3xl p-6">
-      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 tên miền cấp hai (F3)</h2>
+      <h2 class="text-base font-extrabold text-slate-900 mb-4">Top 10 tên miền cấp hai</h2>
       {% if report.top_domains %}
       <div class="space-y-2.5">
         {% for item in report.top_domains %}
@@ -132,14 +132,14 @@
 
   <!-- Audit Log Table (F4, NT5) -->
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
-    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký kiểm toán (AuditLog — F4, NT5)</h2>
+    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký kiểm toán</h2>
     <p class="text-xs text-slate-500 mb-4">Ghi nhận ai thay đổi, lúc nào, từ địa chỉ IP nào, giá trị cũ và mới. Trẻ cũng xem được bảng này.</p>
     {% if audit_items %}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs">
         <thead>
           <tr class="border-b border-slate-200 text-slate-500">
-            <th class="py-2 pr-3">Thời gian (UTC)</th>
+            <th class="py-2 pr-3">Thời gian</th>
             <th class="py-2 pr-3">Hành động</th>
             <th class="py-2 pr-3">IP</th>
             <th class="py-2 pr-3">Actor</th>

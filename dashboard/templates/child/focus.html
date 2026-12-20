@@ -14,7 +14,7 @@
   {% if c.paused %}
   <div class="p-4 rounded-2xl bg-emerald-600 text-white shadow-lg flex items-center justify-between gap-3 reveal-item">
     <div>
-      <p class="text-xs font-bold uppercase tracking-wider text-emerald-100">Thông báo công khai từ Bố/Mẹ (F4)</p>
+      <p class="text-xs font-bold uppercase tracking-wider text-emerald-100">Thông báo từ Bố/Mẹ</p>
       <p class="text-sm font-bold">Bố/Mẹ đang bật chế độ tạm nghỉ kiểm soát đến {{ c.paused_until }}!</p>
     </div>
   </div>
@@ -32,7 +32,7 @@
 
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
     <div>
-      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Góc nhìn minh bạch của {{ c.name }} (NT5, F3)</span>
+      <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Góc nhìn minh bạch của {{ c.name }}</span>
       <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight-pro text-slate-900 mt-2">
         Hôm nay em đã dùng gì?
       </h1>
@@ -49,7 +49,7 @@
     <section class="lg:col-span-5 dark-pro-card rounded-[28px] p-7 text-white flex flex-col items-center justify-between text-center">
       <div class="w-full flex items-center justify-between">
         <span class="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
-          <i data-lucide="eye" class="w-4 h-4"></i> Nghỉ mắt 20-20-20 (F3)
+          <i data-lucide="eye" class="w-4 h-4"></i> Nghỉ mắt 20-20-20
         </span>
         <div class="flex items-center gap-1.5">
           <button type="button" data-pomo-preset onclick="setPomoMinutes(20, this)" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-white/20 text-white">20p</button>
@@ -114,7 +114,7 @@
         </div>
 
         <div class="pro-card rounded-3xl p-5">
-          <h2 class="text-sm font-extrabold text-slate-900 mb-3">Trang web tuần này (chỉ tên miền)</h2>
+          <h2 class="text-sm font-extrabold text-slate-900 mb-3">Trang web tuần này</h2>
           {% if report.top_domains %}
           <div class="space-y-2">
             {% for item in report.top_domains[:5] %}

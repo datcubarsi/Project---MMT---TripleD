@@ -12,7 +12,7 @@
         Nhịp số gia đình hôm nay
       </h1>
       <p class="text-sm text-slate-500 mt-1">
-        Quản lý {{ family.children | length }} hồ sơ con (1 phụ huynh : n trẻ : m thiết bị). Mọi hành động đều ghi nhật ký minh bạch.
+        Quản lý {{ family.children | length }} hồ sơ con. Mọi hành động đều ghi nhật ký minh bạch.
       </p>
     </div>
     <button type="button" onclick="openModal('modal-add-child')" class="pro-btn pro-btn-primary px-4 py-2.5 text-xs">
@@ -82,7 +82,7 @@
   {% else %}
   <div class="pro-card rounded-3xl p-8 text-center">
     <p class="text-sm font-bold text-slate-900">Chưa có hồ sơ trẻ nào trong gia đình</p>
-    <p class="text-xs text-slate-500 mt-1">Nhấn "Thêm hồ sơ con" để tạo hồ sơ đầu tiên và sinh mã ghép nối thiết bị Windows.</p>
+    <p class="text-xs text-slate-500 mt-1">Nhấn "Thêm hồ sơ con" để tạo hồ sơ đầu tiên.</p>
     <button type="button" onclick="openModal('modal-add-child')" class="pro-btn pro-btn-primary px-5 py-2.5 text-xs mt-4">Thêm hồ sơ đầu tiên</button>
   </div>
   {% endif %}
@@ -91,7 +91,7 @@
   <section class="pro-card rounded-3xl p-6 sm:p-7 reveal-item reveal-delay-2">
     <div class="flex items-center justify-between mb-5">
       <div>
-        <h2 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Hộp thư thương lượng (NT3)</h2>
+        <h2 class="text-lg font-extrabold tracking-tight-pro text-slate-900">Hộp thư</h2>
         <p class="text-xs text-slate-500 mt-0.5">Yêu cầu xin thêm giờ hoặc báo chặn nhầm từ mọi thiết bị của con.</p>
       </div>
       <span class="tinted-rose px-3 py-1 rounded-full text-xs font-bold tabular-nums">{{ total_pending_requests }} đang chờ</span>
@@ -159,7 +159,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <button type="button" onclick="generateEnrollCode('{{ c.id }}')" class="pro-btn pro-btn-primary px-4 py-2 text-xs">
         <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
-        Tạo mã ghép 8 ký tự
+        Tạo mã ghép
       </button>
       {% if c.paused %}
       <button type="button" onclick="toggleParentPause('{{ c.id }}', 0)" class="pro-btn pro-btn-accent px-3.5 py-2 text-xs">
@@ -168,7 +168,7 @@
       {% else %}
       <button type="button" onclick="toggleParentPause('{{ c.id }}', 2)" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">
         <i data-lucide="pause-circle" class="w-3.5 h-3.5 text-amber-600"></i>
-        Tạm nghỉ 2 giờ (F4)
+        Tạm nghỉ 2 giờ
       </button>
       {% endif %}
       <a href="/child/focus?child_id={{ c.id }}" class="pro-btn pro-btn-ghost px-3.5 py-2 text-xs">
@@ -198,21 +198,16 @@
       <p class="text-xs font-semibold text-slate-500">Hạn mức ngày thường / cuối tuần</p>
       <div class="mt-2.5 flex items-baseline gap-2">
         <span class="text-2xl font-extrabold text-slate-900 tabular-nums">{{ c.policy.weekday_limit_min }}p</span>
-        <span class="text-xs font-semibold text-slate-400">/ {{ c.policy.weekend_limit_min }}p T7-CN</span>
+        <span class="text-xs font-semibold text-slate-400"> &#40;{{ c.policy.weekend_limit_min }}p T7-CN&#41;</span>
       </div>
-      <p class="mt-3 text-xs text-slate-500">
-        SafeSearch: <strong>{{ 'Bật' if c.policy.safesearch else 'Tắt' }}</strong> ·
-        DoH: <strong>{{ 'Chặn' if c.policy.block_doh else 'Tắt' }}</strong>
-      </p>
     </div>
 
     <div class="pro-card rounded-3xl p-6">
-      <p class="text-xs font-semibold text-slate-500">Yêu cầu chờ duyệt (NT3)</p>
+      <p class="text-xs font-semibold text-slate-500">Yêu cầu chờ duyệt</p>
       <div class="mt-2.5 flex items-baseline gap-2">
         <span class="text-3xl font-extrabold text-slate-900 tabular-nums">{{ c.pending_count }}</span>
         <span class="text-xs font-semibold text-slate-400">đề xuất</span>
       </div>
-      <p class="mt-3 text-xs text-slate-500">Chính sách đồng bộ qua Heartbeat 60s & WebSocket &lt; 5s.</p>
     </div>
   </div>
 
@@ -275,7 +270,7 @@
         </div>
         {% else %}
         <div class="py-6 text-center text-xs text-slate-500">
-          Chưa có thiết bị nào được ghép nối. Nhấn <strong>Tạo mã ghép 8 ký tự</strong> để cài OGK-Agent trên máy Windows của con.
+          Chưa có thiết bị nào được ghép nối. Nhấn <strong>Tạo mã ghép</strong> để cài OpenPact trên máy Windows của con.
         </div>
         {% endif %}
       </section>
@@ -327,9 +322,9 @@
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
-        <span class="tinted-emerald px-2.5 py-0.5 rounded-full text-[11px] font-bold">Nhiệm vụ thưởng giờ (F1 — Có thì tốt)</span>
+        <span class="tinted-emerald px-2.5 py-0.5 rounded-full text-[11px] font-bold">Nhiệm vụ thưởng giờ</span>
         <h2 class="text-base font-extrabold text-slate-900 mt-1">Giao nhiệm vụ cho {{ c.name }}</h2>
-        <p class="text-xs text-slate-500">Khi con bấm hoàn thành và Bố/Mẹ xác nhận, phút thưởng tự động cộng vào hạn mức hôm nay và đẩy về máy con (&lt;5s).</p>
+        <p class="text-xs text-slate-500">Khi con bấm hoàn thành và Bố/Mẹ xác nhận, phút thưởng tự động cộng vào hạn mức hôm nay và đẩy về máy con.</p>
       </div>
       {% if c.pending_tasks_count > 0 %}
       <span class="tinted-amber px-3 py-1 rounded-full text-xs font-bold">{{ c.pending_tasks_count }} nhiệm vụ chờ xác nhận</span>

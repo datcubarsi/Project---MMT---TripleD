@@ -9,8 +9,8 @@
 {% else %}
 {% set c = selected_child %}
 <div class="space-y-6">
-  <div class="reveal-item">
-    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Thỏa ước minh bạch & Bảo vệ NT6</span>
+  <div class="reveal-item">s
+    <span class="tinted-indigo px-2.5 py-1 rounded-full text-[11px] font-bold">Thỏa ước minh bạch & bảo vệ</span>
     <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hồ sơ {{ c.name }} · Đồng thuận & Phân quyền</h1>
     <p class="text-xs text-slate-500 mt-1">Chọn nhóm tuổi phù hợp và cấp tài khoản <span class="font-mono">child-view</span> chỉ đọc để con cùng theo dõi.</p>
   </div>
@@ -21,7 +21,6 @@
     {% set active = c.age_group == key %}
     <div class="pro-card rounded-3xl p-5 flex flex-col justify-between {{ 'ring-2 ring-indigo-600' if active else '' }}">
       <div>
-        <span class="text-xs font-bold text-slate-500">{{ key }}</span>
         <h2 class="text-base font-extrabold text-slate-900 mt-1">{{ lbl }}</h2>
       </div>
       <button type="button" onclick="updateChildAgeGroup('{{ c.id }}', '{{ key }}')"
@@ -36,7 +35,7 @@
     <!-- Child-view account creation (NT5, F5) -->
     <section class="lg:col-span-6 pro-card rounded-3xl p-6 space-y-4">
       <div>
-        <h2 class="text-base font-extrabold text-slate-900">Tài khoản Child-View cho {{ c.name }} (NT5, F5)</h2>
+        <h2 class="text-base font-extrabold text-slate-900">Tài khoản Child-View cho {{ c.name }}</h2>
         <p class="text-xs text-slate-500 mt-0.5">Trẻ đăng nhập bằng tài khoản này chỉ xem được báo cáo của chính mình, gửi yêu cầu và xem nhật ký thay đổi luật — không sửa được chính sách.</p>
       </div>
 
@@ -64,7 +63,7 @@
     <!-- NT6 Always Allowed Domains + Consent Records -->
     <section class="lg:col-span-6 pro-card rounded-3xl p-6 space-y-4">
       <div>
-        <h2 class="text-base font-extrabold text-slate-900">Danh sách miễn chặn vĩnh viễn (NT6)</h2>
+        <h2 class="text-base font-extrabold text-slate-900">Danh sách miễn chặn vĩnh viễn</h2>
         <p class="text-xs text-slate-500 mt-0.5">Các cổng thông tin trường học, Tổng đài bảo vệ trẻ em 111 và cứu hộ luôn được phép truy cập.</p>
       </div>
       <div class="flex flex-wrap gap-1.5">
@@ -97,9 +96,8 @@
   <section class="pro-card rounded-3xl p-6 space-y-4 reveal-item reveal-delay-2">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Bảo mật nâng cao (F5 — Điểm cộng)</span>
-        <h2 class="text-base font-extrabold text-slate-900 mt-1.5">Xác thực hai yếu tố TOTP (Authenticator)</h2>
-        <p class="text-xs text-slate-500">Bảo vệ tài khoản Phụ huynh bằng mã 6 chữ số thay đổi mỗi 30 giây (RFC 6238, khóa lưu mã hóa AES-GCM).</p>
+        <span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Bảo mật nâng cao</span>
+        <h2 class="text-base font-extrabold text-slate-900 mt-1.5">Xác thực hai yếu tố TOTP</h2>
       </div>
       <span class="px-3 py-1 rounded-full text-xs font-bold {{ 'tinted-emerald' if user.totp_enabled else 'tinted-amber' }}">
         {{ 'Đang BẬT 2FA' if user.totp_enabled else 'Chưa bật 2FA' }}
@@ -110,7 +108,7 @@
     <div class="space-y-3 pt-2 border-t border-slate-200/70">
       <button type="button" onclick="setupTotp2fa()" class="pro-btn pro-btn-primary px-4 py-2 text-xs">
         <i data-lucide="shield-plus" class="w-3.5 h-3.5"></i>
-        Tạo khóa bí mật TOTP 2FA
+        Tạo khóa bí mật TOTP
       </button>
       <div id="totp-setup-box" class="hidden p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
         <p class="text-xs text-slate-700">1. Nhập khóa bí mật sau vào ứng dụng Authenticator (Google/Microsoft Authenticator):</p>
