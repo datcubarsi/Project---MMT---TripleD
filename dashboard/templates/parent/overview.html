@@ -148,11 +148,11 @@
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900">{{ c.name }}</h1>
           <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ 'tinted-emerald' if c.online else 'tinted-slate' }}">
-            {{ 'Đang online' if c.online else 'Offline' }}
+            {{ 'Online' if c.online else 'Offline' }}
           </span>
           <span class="tinted-indigo px-2.5 py-0.5 rounded-full text-[11px] font-bold">Policy v{{ c.policy_version }}</span>
         </div>
-        <p class="text-xs text-slate-500 mt-0.5">{{ c.age_label }} · {{ c.active_device_count }} thiết bị hoạt động</p>
+        <p class="text-xs text-slate-500 mt-0.5">{{ c.age_label }}.  {{ c.active_device_count }} thiết bị hoạt động</p>
       </div>
     </div>
 
