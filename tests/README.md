@@ -10,32 +10,35 @@ Bộ kiểm thử gồm **41 test case** (**35 unit test** và **6 kịch bản 
   - Dashboard SSR (Parent/Child UI), `tray_ui` helpers và Local IPC (`/status`, `/policy`, `/notifications`).
 - **Integration tests (`tests/integration/`)**: 6 kịch bản đầu-cuối chạy với `OGK-Server` (Uvicorn + SQLite tạm) và `OGK-Agent` (`AgentRuntime`, `WebSocketWorker`, `HeartbeatWorker`, `LocalDNSProxy`).
 
-## Quy tắc môi trường & trình biên dịch (tránh crash)
+---
 
-- **Chỉ dùng môi trường Python dựng sẵn `.\env\Scripts\python.exe` hoặc gói wheel dựng sẵn (`--only-binary :all:`)**.
-- **KHÔNG dùng `g++` / MinGW / MSYS2** để build bất kỳ thư viện hay công cụ nào (trộn GCC/MinGW với CPython Windows dễ gây crash).
-- Nếu cần toolchain C/C++ trên Windows, **chỉ sử dụng `vcpkg` của Visual Studio (MSVC)** (VD: `D:\vcpkg\vcpkg.exe` và *Developer Command Prompt for Visual Studio*).
+## Hướng dẫn cài đặt và chạy trên máy sạch
 
-## Cách chạy
+### Bước 1: Cài Python
+1. Tải và cài **Python 3.11+** trên Windows (khi cài nhớ tick **"Add python.exe to PATH"**).
+2. Tải mã nguồn về máy và di chuyển vào thư mục gốc dự án `Project---MMT---TripleD`.
 
-Từ thư mục gốc dự án (`Project---MMT---TripleD`):
+### Bước 2: Tạo môi trường ảo và cài thư viện
+Mở dòng lệnh tại thư mục gốc dự án và chạy lần lượt:
+
+```powershell
+python -m venv env
+.\env\Scripts\python.exe -m pip install --upgrade pip
+.\env\Scripts\python.exe -m pip install -r requirements.txt -r agent\requirements.txt pytest
+```
+
+### Bước 3: Chạy kiểm thử
+Chạy toàn bộ 41 test:
 
 ```powershell
 .\env\Scripts\python.exe -m pytest
 ```
 
-Chạy riêng từng nhóm:
+Hoặc chạy riêng từng nhóm:
 
 ```powershell
 .\env\Scripts\python.exe -m pytest -m unit
 .\env\Scripts\python.exe -m pytest -m integration
-```
-
-Nếu tạo môi trường mới trên máy sạch (không dùng `g++`):
-
-```powershell
-python -m pip install --only-binary :all: -r requirements.txt -r agent\requirements.txt pytest
-python -m pytest
 ```
 
 > Lưu ý nộp bài (Mục 8): Chụp ảnh màn hình kết quả chạy `pytest` thành công và đính kèm vào thư mục `/tests` hoặc phụ lục báo cáo.
