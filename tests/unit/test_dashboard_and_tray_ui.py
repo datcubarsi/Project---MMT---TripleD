@@ -89,8 +89,8 @@ def test_dashboard_child_view_pages_and_web_request_validation(parent_client: Te
 
 def test_tray_ui_helpers_and_local_ipc_server(make_agent_config):
     """Kiểm tra helper định dạng giao diện trẻ, vẽ icon khiên và Local IPC `/status`, `/policy`, `/notifications`."""
-    assert format_duration(3720) == "1 giờ 02 phút"
-    assert format_duration(300) == "5 phút"
+    assert format_duration(3720) == "1g 02p"
+    assert format_duration(300) == "5p"
     row = "".join("1" if 14 <= i < 42 else "0" for i in range(48))
     assert format_schedule_row(row) == "07:00–21:00"
 

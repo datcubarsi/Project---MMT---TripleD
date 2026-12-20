@@ -1,89 +1,120 @@
-"""Màn hình minh bạch cho trẻ (NT3 & NT5): xem rõ quy tắc đang áp dụng và gửi yêu cầu tới phụ huynh.
+"""Cửa sổ minh bạch cho trẻ (NT3 & NT5) — Khung điều phối chính kết nối Local IPC và 3 trang con.
 
-Giao tiếp với `service.py` qua Local IPC (`http://127.0.0.1:47831`) nên tách biệt an toàn khỏi
-`device_key` và token của Windows Service (Session 0).
+Các phần chi tiết được tách gọn theo trách nhiệm:
+- `theme.py`: bảng màu Sáng/Tối, hằng số nhãn tiếng Việt và tiện ích vẽ biểu tượng.
+- `widgets.py`: các widget bo góc tái sử dụng (`RoundedCard`, `PillButton`, `PillBadge`, ...).
+- `page_today.py`, `page_requests.py`, `page_rules.py`: 3 trang nội dung tách biệt.
 """
 from __future__ import annotations
 
 import logging
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 from typing import Any
 
 import httpx
+from PIL import ImageTk
+
+from ogk_agent.tray_ui.page_requests import RequestsPage
+from ogk_agent.tray_ui.page_rules import TransparencyRulesPage
+from ogk_agent.tray_ui.page_today import TodayPage
+from ogk_agent.tray_ui.theme import (
+    CATEGORY_LABELS,
+    DAY_NAMES,
+    FONT_FAMILY,
+    LOCK_REASON_LABELS,
+    STATUS_LABELS,
+    THEMES,
+    enable_windows_dpi_awareness,
+    format_duration,
+    format_schedule_row,
+    make_openpact_logo_photo,
+)
+from ogk_agent.tray_ui.widgets import PillBadge, PillButton, RoundedCard, ScrollableFrame
 
 log = logging.getLogger("ogk_agent.transparency")
 
-DAY_NAMES = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
-CATEGORY_LABELS = {
-    "education": "Giáo dục & Học tập",
-    "entertainment": "Giải trí",
-    "social_media": "Mạng xã hội",
-    "games": "Trò chơi (Games)",
-    "inappropriate": "Nội dung không phù hợp",
-    "uncategorized": "Chưa phân loại",
-}
-LOCK_REASON_LABELS = {
-    "": "Đang mở (được phép sử dụng)",
-    "parent_lock": "Bố/mẹ đã tạm khóa thiết bị",
-    "quota_exceeded": "Đã hết thời gian sử dụng hôm nay",
-    "outside_schedule": "Hiện đang ngoài khung giờ được phép",
-    "offline_fail_closed": "Mất kết nối máy chủ quá số ngày cho phép",
-}
-STATUS_LABELS = {
-    "pending": "Đang chờ bố/mẹ",
-    "approved": "Đã duyệt",
-    "denied": "Từ chối",
-}
+__all__ = [
+    "CATEGORY_LABELS",
+    "DAY_NAMES",
+    "LOCK_REASON_LABELS",
+    "STATUS_LABELS",
+    "TransparencyWindow",
+    "format_duration",
+    "format_schedule_row",
+    "open_transparency_window",
+]
 
-
-def format_duration(seconds: int) -> str:
-    sec = max(0, int(seconds))
-    mins = sec // 60
-    h, m = divmod(mins, 60)
-    if h > 0:
-        return f"{h} giờ {m:02d} phút"
-    return f"{m} phút"
-
-
-def format_schedule_row(row: str) -> str:
-    """Chuyển chuỗi 48 ô `'0'/'1'` thành các khung giờ dễ hiểu (VD: `07:00–21:00`)."""
-    if len(row) != 48:
-        return "Không xác định"
-    ranges: list[str] = []
-    start: int | None = None
-    for i, ch in enumerate(row):
-        if ch == "1" and start is None:
-            start = i
-        elif ch != "1" and start is not None:
-            ranges.append(f"{start // 2:02d}:{(start % 2) * 30:02d}–{i // 2:02d}:{(i % 2) * 30:02d}")
-            start = None
-    if start is not None:
-        ranges.append(f"{start // 2:02d}:{(start % 2) * 30:02d}–24:00")
-    return ", ".join(ranges) if ranges else "Không có khung giờ mở"
+TAB_TITLES = (
+    "Hôm nay em đã dùng gì",
+    "Xin thêm giờ / Chặn nhầm",
+    "Minh bạch & Nhật ký luật",
+)
 
 
 class TransparencyWindow:
-    """Cửa sổ Tkinter minh bạch quy tắc và tiếng nói của trẻ."""
+    """Cửa sổ OpenPact hiện đại, hỗ trợ 2 chế độ màu Sáng/Tối và đồng bộ Local IPC."""
 
-    def __init__(self, ipc_url: str = "http://127.0.0.1:47831", *, initial_tab: int = 0) -> None:
+    def __init__(
+        self,
+        ipc_url: str = "http://127.0.0.1:47831",
+        *,
+        initial_tab: int = 0,
+        demo_data: dict[str, Any] | None = None,
+    ) -> None:
+        enable_windows_dpi_awareness()
         self.ipc_url = ipc_url.rstrip("/")
-        self.root = tk.Tk()
-        self.root.title("OpenPact — Góc Minh Bạch Của Con")
-        self.root.geometry("760x560")
-        self.root.minsize(680, 480)
+        self._demo_data = demo_data
+        self._theme_idx = 0
+        self._theme_popup: tk.Toplevel | None = None
+        self._logo_photo: ImageTk.PhotoImage | None = None
+        self._connected = False
 
-        self._build_ui()
-        self.notebook.select(initial_tab)
+        self._last_status: dict[str, Any] = {}
+        self._last_policy: dict[str, Any] = {}
+        self._last_requests: list[dict[str, Any]] = []
+
+        self.root = tk.Tk()
+        self.root.title("OpenPact — Góc Minh Bạch Của Em")
+        self.root.geometry("1220x710")
+        self.root.minsize(1100, 620)
+
+        # Tương thích ngược: bản cũ tab 3 là "Gửi yêu cầu" -> chuyển sang tab 1
+        self._active_tab = 1 if initial_tab == 3 else min(max(0, initial_tab), 2)
+
+        self._build_shell()
+        self._select_tab(self._active_tab)
         self.refresh_all()
+        if self._demo_data is None:
+            self._schedule_auto_refresh()
+
+    @property
+    def t(self) -> dict[str, str]:
+        return THEMES[self._theme_idx]
+
+    # ---------- Giao tiếp Local IPC ----------
 
     def _ipc_get(self, path: str) -> dict[str, Any]:
+        if self._demo_data is not None:
+            return self._demo_data.get(path, {})
         with httpx.Client(base_url=self.ipc_url, timeout=4.0) as client:
             resp = client.get(path)
             resp.raise_for_status()
             return resp.json()
 
     def _ipc_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._demo_data is not None:
+            item = {
+                "created_at": "Hôm nay",
+                "type": payload.get("type", "more_time"),
+                "minutes": payload.get("minutes"),
+                "subject": payload.get("subject"),
+                "message": payload.get("message"),
+                "status": "pending",
+                "decision_note": "",
+            }
+            self._demo_data.setdefault("/requests", {"items": []})["items"].insert(0, item)
+            return item
         with httpx.Client(base_url=self.ipc_url, timeout=6.0) as client:
             resp = client.post(path, json=payload)
             data = resp.json()
@@ -91,302 +122,227 @@ class TransparencyWindow:
                 raise RuntimeError(data.get("error") or f"HTTP {resp.status_code}")
             return data
 
-    def _build_ui(self) -> None:
-        header = ttk.Frame(self.root, padding=(12, 10))
-        header.pack(fill=tk.X)
+    def _schedule_auto_refresh(self) -> None:
+        self.root.after(15000, self._on_auto_refresh)
 
-        ttk.Label(header, text="OpenPact — Quy tắc sử dụng minh bạch", font=("Segoe UI", 13, "bold")).pack(
-            side=tk.LEFT
+    def _on_auto_refresh(self) -> None:
+        self.refresh_all()
+        self._schedule_auto_refresh()
+
+    # ---------- Khung Navbar & 3 Trang ----------
+
+    def _build_shell(self) -> None:
+        th = self.t
+        self.root.configure(bg=th["bg"])
+        self.outer = tk.Frame(self.root, bg=th["bg"])
+        self.outer.pack(fill=tk.BOTH, expand=True)
+
+        # Thanh điều hướng nổi trên cùng
+        nav_wrap = tk.Frame(self.outer, bg=th["bg"], padx=20, pady=12)
+        nav_wrap.pack(fill=tk.X)
+        nav_card = RoundedCard(
+            nav_wrap, bg_outer=th["bg"], bg_inner=th["nav_bg"],
+            border_color=th["card_border"], shadow_color=th["card_shadow"], radius=24, pad_x=16, pad_y=10, min_height=62,
         )
-        ttk.Button(header, text="Làm mới", command=self.refresh_all).pack(side=tk.RIGHT)
+        nav_card.pack(fill=tk.X)
+        nav = nav_card.body
 
-        self.notebook = ttk.Notebook(self.root)
-        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+        # Trái: Logo + OpenPact + badge tên bé
+        left = tk.Frame(nav, bg=th["nav_bg"])
+        left.pack(side=tk.LEFT)
+        self._logo_photo = make_openpact_logo_photo(38)
+        try:
+            self.root.iconphoto(True, self._logo_photo)
+        except Exception:
+            pass
+        tk.Label(left, image=self._logo_photo, bg=th["nav_bg"]).pack(side=tk.LEFT, padx=(0, 10))
+        brand = tk.Frame(left, bg=th["nav_bg"])
+        brand.pack(side=tk.LEFT)
+        top_b = tk.Frame(brand, bg=th["nav_bg"])
+        top_b.pack(anchor="w")
+        tk.Label(top_b, text="OpenPact", font=(FONT_FAMILY, 12, "bold"), fg=th["text"], bg=th["nav_bg"]).pack(side=tk.LEFT)
+        self.badge_child = PillBadge(top_b, text="bé ngoan", bg_outer=th["nav_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=9, height=20)
+        self.badge_child.pack(side=tk.LEFT, padx=(8, 0))
+        tk.Label(brand, text="Minh bạch & Đồng thuận", font=(FONT_FAMILY, 8), fg=th["text_muted"], bg=th["nav_bg"]).pack(anchor="w")
 
-        self._build_overview_tab()
-        self._build_rules_tab()
-        self._build_blocks_tab()
-        self._build_requests_tab()
-
-    # ---------- Tab 1: Tổng quan & Hạn mức ----------
-
-    def _build_overview_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=14)
-        self.notebook.add(tab, text="Tổng quan & Thời gian")
-
-        self.lbl_device = ttk.Label(tab, text="Đang kết nối tới dịch vụ OpenPact...", font=("Segoe UI", 10))
-        self.lbl_device.pack(anchor=tk.W, pady=(0, 8))
-
-        self.lbl_status = ttk.Label(tab, text="Trạng thái: ...", font=("Segoe UI", 11, "bold"))
-        self.lbl_status.pack(anchor=tk.W, pady=(0, 8))
-
-        self.progress = ttk.Progressbar(tab, mode="determinate", maximum=100)
-        self.progress.pack(fill=tk.X, pady=(0, 6))
-
-        self.lbl_quota = ttk.Label(tab, text="Thời gian hôm nay: ...", font=("Segoe UI", 10))
-        self.lbl_quota.pack(anchor=tk.W, pady=(0, 12))
-
-        ttk.Label(tab, text="Ngân sách theo nhóm nội dung:", font=("Segoe UI", 10, "bold")).pack(anchor=tk.W)
-        self.txt_budgets = tk.Text(tab, height=8, state=tk.DISABLED, font=("Segoe UI", 9))
-        self.txt_budgets.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
-
-    # ---------- Tab 2: Quy tắc đang áp dụng ----------
-
-    def _build_rules_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=14)
-        self.notebook.add(tab, text="Quy tắc đang áp dụng")
-
-        self.txt_rules = tk.Text(tab, state=tk.DISABLED, wrap=tk.WORD, font=("Segoe UI", 9))
-        scroll = ttk.Scrollbar(tab, command=self.txt_rules.yview)
-        self.txt_rules.configure(yscrollcommand=scroll.set)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.txt_rules.pack(fill=tk.BOTH, expand=True)
-
-    # ---------- Tab 3: Lịch sử chặn gần đây ----------
-
-    def _build_blocks_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=14)
-        self.notebook.add(tab, text="Lịch sử chặn gần đây")
-
-        cols = ("ts", "kind", "subject", "reason")
-        self.tree_blocks = ttk.Treeview(tab, columns=cols, show="headings", height=14)
-        self.tree_blocks.heading("ts", text="Thời điểm (UTC)")
-        self.tree_blocks.heading("kind", text="Loại")
-        self.tree_blocks.heading("subject", text="Tên miền / Ứng dụng")
-        self.tree_blocks.heading("reason", text="Lý do")
-        self.tree_blocks.column("ts", width=155)
-        self.tree_blocks.column("kind", width=80)
-        self.tree_blocks.column("subject", width=230)
-        self.tree_blocks.column("reason", width=210)
-        self.tree_blocks.pack(fill=tk.BOTH, expand=True)
-
-        btn_bar = ttk.Frame(tab, padding=(0, 8, 0, 0))
-        btn_bar.pack(fill=tk.X)
-        ttk.Button(
-            btn_bar,
-            text="Báo mục đang chọn bị chặn nhầm",
-            command=self._prefill_false_block_from_selection,
-        ).pack(side=tk.RIGHT)
-
-    # ---------- Tab 4: Tiếng nói của trẻ (POST /requests & GET /requests/mine) ----------
-
-    def _build_requests_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=14)
-        self.notebook.add(tab, text="Gửi yêu cầu tới Bố/Mẹ")
-
-        form = ttk.LabelFrame(tab, text="Tạo yêu cầu mới", padding=10)
-        form.pack(fill=tk.X, pady=(0, 10))
-
-        self.req_type_var = tk.StringVar(value="more_time")
-        row0 = ttk.Frame(form)
-        row0.pack(fill=tk.X, pady=3)
-        ttk.Radiobutton(
-            row0, text="Xin thêm giờ sử dụng", variable=self.req_type_var, value="more_time", command=self._toggle_req_fields
-        ).pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Radiobutton(
-            row0, text="Em nghĩ trang này bị chặn nhầm", variable=self.req_type_var, value="false_block", command=self._toggle_req_fields
-        ).pack(side=tk.LEFT)
-
-        row1 = ttk.Frame(form)
-        row1.pack(fill=tk.X, pady=3)
-        ttk.Label(row1, text="Số phút xin thêm (5–120):").pack(side=tk.LEFT)
-        self.spin_minutes = ttk.Spinbox(row1, from_=5, to=120, increment=5, width=8)
-        self.spin_minutes.set("15")
-        self.spin_minutes.pack(side=tk.LEFT, padx=(8, 20))
-
-        ttk.Label(row1, text="Tên miền bị chặn nhầm:").pack(side=tk.LEFT)
-        self.ent_domain = ttk.Entry(row1, width=28)
-        self.ent_domain.pack(side=tk.LEFT, padx=(8, 0), fill=tk.X, expand=True)
-
-        row2 = ttk.Frame(form)
-        row2.pack(fill=tk.X, pady=3)
-        ttk.Label(row2, text="Lời nhắn gửi bố/mẹ:").pack(side=tk.LEFT)
-        self.ent_msg = ttk.Entry(row2)
-        self.ent_msg.pack(side=tk.LEFT, padx=(8, 8), fill=tk.X, expand=True)
-        ttk.Button(row2, text="Gửi yêu cầu", command=self._submit_request).pack(side=tk.RIGHT)
-
-        self._toggle_req_fields()
-
-        ttk.Label(tab, text="Lịch sử yêu cầu và phản hồi của bố/mẹ:", font=("Segoe UI", 10, "bold")).pack(
-            anchor=tk.W, pady=(4, 4)
+        # Phải: Chọn Sáng/Tối + Làm mới + Trạng thái
+        right = tk.Frame(nav, bg=th["nav_bg"])
+        right.pack(side=tk.RIGHT)
+        self.btn_theme = PillButton(
+            right, text=f"{th['icon']} {th['name']} ▾", command=self._toggle_theme_menu,
+            bg_outer=th["nav_bg"], bg_fill=th["soft_item_bg"], bg_hover=th["pill_bg"], fg=th["text"],
+            border=th["card_border"], font=(FONT_FAMILY, 9, "bold"), pad_x=11, height=34,
         )
-        cols = ("created_at", "type", "detail", "status", "note")
-        self.tree_reqs = ttk.Treeview(tab, columns=cols, show="headings", height=9)
-        self.tree_reqs.heading("created_at", text="Thời điểm")
-        self.tree_reqs.heading("type", text="Loại")
-        self.tree_reqs.heading("detail", text="Nội dung")
-        self.tree_reqs.heading("status", text="Trạng thái")
-        self.tree_reqs.heading("note", text="Phản hồi của bố/mẹ")
-        self.tree_reqs.column("created_at", width=130)
-        self.tree_reqs.column("type", width=105)
-        self.tree_reqs.column("detail", width=155)
-        self.tree_reqs.column("status", width=110)
-        self.tree_reqs.column("note", width=180)
-        self.tree_reqs.pack(fill=tk.BOTH, expand=True)
+        self.btn_theme.pack(side=tk.LEFT, padx=(0, 6))
+        PillButton(
+            right, text="↻", command=self.refresh_all,
+            bg_outer=th["nav_bg"], bg_fill=th["soft_item_bg"], bg_hover=th["pill_bg"], fg=th["text"],
+            border=th["card_border"], font=(FONT_FAMILY, 12, "bold"), pad_x=11, height=34,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        self.badge_conn = PillBadge(right, text="● Trực tuyến", bg_outer=th["nav_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=28)
+        self.badge_conn.pack(side=tk.LEFT)
 
-    def _toggle_req_fields(self) -> None:
-        if self.req_type_var.get() == "more_time":
-            self.spin_minutes.configure(state=tk.NORMAL)
-            self.ent_domain.configure(state=tk.DISABLED)
-        else:
-            self.spin_minutes.configure(state=tk.DISABLED)
-            self.ent_domain.configure(state=tk.NORMAL)
+        # Giữa: Khay chuyển 3 tab bo tròn
+        center = tk.Frame(nav, bg=th["nav_bg"])
+        center.pack(expand=True)
+        holder = RoundedCard(center, bg_outer=th["nav_bg"], bg_inner=th["pill_bg"], radius=20, pad_x=5, pad_y=4, min_height=40, auto_width=True)
+        holder.pack()
+        self._tab_buttons: list[PillButton] = []
+        for idx, title in enumerate(TAB_TITLES):
+            btn = PillButton(
+                holder.body, text=title, command=lambda i=idx: self._select_tab(i),
+                bg_outer=th["pill_bg"], bg_fill=th["pill_bg"], bg_hover=th["nav_bg"], fg=th["text_muted"],
+                font=(FONT_FAMILY, 9, "bold"), pad_x=10, height=32,
+            )
+            btn.pack(side=tk.LEFT, padx=2)
+            self._tab_buttons.append(btn)
 
-    def _prefill_false_block_from_selection(self) -> None:
-        sel = self.tree_blocks.selection()
-        if not sel:
-            messagebox.showinfo("OpenPact", "Hãy chọn một dòng tên miền bị chặn trong danh sách trước nhé.")
-            return
-        vals = self.tree_blocks.item(sel[0], "values")
-        if len(vals) < 3 or vals[1] != "domain":
-            messagebox.showinfo("OpenPact", "Chức năng báo chặn nhầm hiện áp dụng cho tên miền web.")
-            return
-        self.req_type_var.set("false_block")
-        self._toggle_req_fields()
-        self.ent_domain.delete(0, tk.END)
-        self.ent_domain.insert(0, vals[2])
-        self.notebook.select(3)
+        # Vùng nội dung có cuộn mượt + 3 trang con
+        self.scroll = ScrollableFrame(self.outer, bg=th["bg"])
+        self.scroll.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 10))
+        content = tk.Frame(self.scroll.inner, bg=th["bg"], padx=14, pady=4)
+        content.pack(fill=tk.BOTH, expand=True)
 
-    def _submit_request(self) -> None:
-        rtype = self.req_type_var.get()
-        msg = self.ent_msg.get().strip() or None
-        payload: dict[str, Any] = {"type": rtype, "message": msg}
-        if rtype == "more_time":
+        self.page_today = TodayPage(content, theme=th, on_open_request=self._open_request_tab)
+        self.page_requests = RequestsPage(content, theme=th, on_submit=self._submit_request)
+        self.page_rules = TransparencyRulesPage(content, theme=th, on_report_false_block=lambda d: self._open_request_tab("false_block", d))
+        self.pages: list[tk.Frame] = [self.page_today, self.page_requests, self.page_rules]
+
+    # ---------- Điều hướng & Menu Sáng/Tối ----------
+
+    def _select_tab(self, idx: int) -> None:
+        self._active_tab = idx
+        th = self.t
+        for i, btn in enumerate(self._tab_buttons):
+            active = i == idx
+            btn.set_colors(
+                bg_outer=th["pill_bg"],
+                bg_fill=th["nav_bg"] if active else th["pill_bg"],
+                bg_hover=th["nav_bg"],
+                fg=th["text"] if active else th["text_muted"],
+                border=th["card_border"] if active else "",
+            )
+        for i, page in enumerate(self.pages):
+            if i == idx:
+                page.pack(fill=tk.BOTH, expand=True)
+            else:
+                page.pack_forget()
+        self.scroll.canvas.yview_moveto(0.0)
+
+    def _open_request_tab(self, req_type: str, prefill_domain: str = "") -> None:
+        self.page_requests.set_req_type(req_type, prefill_domain=prefill_domain)
+        self._select_tab(1)
+
+    def _close_theme_menu(self) -> None:
+        if self._theme_popup is not None:
             try:
-                mins = int(self.spin_minutes.get())
-                if not (5 <= mins <= 120):
-                    raise ValueError
-            except ValueError:
-                messagebox.showerror("OpenPact", "Số phút xin thêm cần nằm trong khoảng 5 đến 120 phút.")
-                return
-            payload["minutes"] = mins
-        else:
-            dom = self.ent_domain.get().strip().lower()
-            if not dom:
-                messagebox.showerror("OpenPact", "Hãy nhập tên miền bị chặn nhầm (VD: example.edu.vn).")
-                return
-            payload["subject"] = dom
+                self._theme_popup.destroy()
+            except Exception:
+                pass
+            self._theme_popup = None
 
+    def _toggle_theme_menu(self) -> None:
+        if self._theme_popup is not None and self._theme_popup.winfo_exists():
+            self._close_theme_menu()
+            return
+        th = self.t
+        popup = tk.Toplevel(self.root)
+        popup.overrideredirect(True)
+        popup.configure(bg=th["card_border"])
+        popup.attributes("-topmost", True)
+        self._theme_popup = popup
+
+        bx = self.btn_theme.winfo_rootx()
+        by = self.btn_theme.winfo_rooty() + self.btn_theme.winfo_height() + 6
+        popup.geometry(f"170x114+{max(0, bx - 40)}+{by}")
+
+        box = tk.Frame(popup, bg=th["nav_bg"], padx=8, pady=8)
+        box.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+        tk.Label(box, text="CHẾ ĐỘ MÀU", font=(FONT_FAMILY, 8, "bold"), fg=th["text_soft"], bg=th["nav_bg"], anchor="w").pack(fill=tk.X, padx=4, pady=(0, 6))
+        for idx, item in enumerate(THEMES):
+            active = idx == self._theme_idx
+            PillButton(
+                box,
+                text=f"{item['icon']}  {item['name']}{'   ✓' if active else ''}",
+                command=lambda i=idx: self._set_theme(i),
+                bg_outer=th["nav_bg"],
+                bg_fill=th["indigo_bg"] if active else th["nav_bg"],
+                bg_hover=th["pill_bg"],
+                fg=th["indigo_fg"] if active else th["text"],
+                font=(FONT_FAMILY, 9, "bold" if active else "normal"),
+                pad_x=10,
+                height=32,
+                radius=10,
+                expand_width=True,
+            ).pack(fill=tk.X, pady=2)
+
+        popup.bind("<FocusOut>", lambda _e: self._close_theme_menu())
+        popup.focus_set()
+
+    def _set_theme(self, idx: int) -> None:
+        self._close_theme_menu()
+        if idx == self._theme_idx:
+            return
+        self._theme_idx = idx % len(THEMES)
+        cur_tab = self._active_tab
+        self.outer.destroy()
+        self._build_shell()
+        self._select_tab(cur_tab)
+        self._render_all()
+
+    # ---------- Nạp dữ liệu & Gửi yêu cầu ----------
+
+    def _submit_request(self, payload: dict[str, Any]) -> None:
         try:
             self._ipc_post("/requests", payload)
-            messagebox.showinfo("OpenPact", "Đã gửi yêu cầu tới bố/mẹ thành công!")
-            self.ent_msg.delete(0, tk.END)
+            messagebox.showinfo("OpenPact", "Đã gửi đề xuất tới Bố/Mẹ thành công!")
             self.refresh_all()
         except Exception as exc:
-            messagebox.showerror("OpenPact", f"Không thể gửi yêu cầu: {exc}")
-
-    # ---------- Làm mới dữ liệu ----------
-
-    @staticmethod
-    def _set_text(widget: tk.Text, content: str) -> None:
-        widget.configure(state=tk.NORMAL)
-        widget.delete("1.0", tk.END)
-        widget.insert("1.0", content)
-        widget.configure(state=tk.DISABLED)
+            messagebox.showerror("OpenPact", f"Chưa gửi được yêu cầu: {exc}")
 
     def refresh_all(self) -> None:
         try:
-            status = self._ipc_get("/status")
-            policy = self._ipc_get("/policy")
-        except Exception as exc:
-            self.lbl_device.configure(text=f"Không kết nối được dịch vụ OGK Agent tại {self.ipc_url} ({exc})")
-            return
-
-        # Tab 1
-        online_str = "Đang trực tuyến" if status.get("online") else "Đang ngoại tuyến (dùng quy tắc lưu sẵn)"
-        dev_name = status.get("device_name") or "Chưa ghép đôi"
-        self.lbl_device.configure(
-            text=f"Thiết bị: {dev_name}  |  {online_str}  |  Chính sách v{status.get('policy_version', 0)}"
-        )
-
-        q = status.get("quota") or {}
-        reason = q.get("lock_reason", "")
-        status_text = LOCK_REASON_LABELS.get(reason, f"Đang khóa ({reason})") if q.get("locked") else LOCK_REASON_LABELS[""]
-        self.lbl_status.configure(text=f"Trạng thái: {status_text}")
-
-        used = int(q.get("used_today_sec", 0))
-        limit = int(q.get("limit_sec", 0))
-        rem = int(q.get("remaining_sec", 0))
-        pct = min(100.0, (used / limit * 100.0)) if limit > 0 else 100.0
-        self.progress["value"] = pct
-        self.lbl_quota.configure(
-            text=f"Đã dùng: {format_duration(used)} / {format_duration(limit)}  (Còn lại: {format_duration(rem)})"
-        )
-
-        cat_budgets = q.get("category_budgets") or {}
-        if cat_budgets:
-            lines = [
-                f"• {CATEGORY_LABELS.get(cat, cat)}: đã dùng {format_duration(info['used_sec'])} / "
-                f"{format_duration(info['limit_sec'])} (còn {format_duration(info['remaining_sec'])})"
-                for cat, info in cat_budgets.items()
-            ]
-            self._set_text(self.txt_budgets, "\n".join(lines))
-        else:
-            self._set_text(self.txt_budgets, "Không có giới hạn riêng theo từng nhóm nội dung.")
-
-        # Tab 2
-        pdata = policy.get("data") or {}
-        lines = [
-            f"Phiên bản chính sách: v{policy.get('version', 0)} (cập nhật: {policy.get('updated_at') or 'mặc định'})",
-            f"Hạn mức ngày thường (T2–T6): {pdata.get('quota_weekday_min', 90)} phút/ngày",
-            f"Hạn mức cuối tuần (T7–CN): {pdata.get('quota_weekend_min', 180)} phút/ngày",
-            "",
-            "KHUNG GIỜ ĐƯỢC PHÉP SỬ DỤNG TRONG TUẦN:",
-        ]
-        sched = pdata.get("schedule") or []
-        for idx, day_name in enumerate(DAY_NAMES):
-            row_str = sched[idx] if idx < len(sched) else ""
-            lines.append(f"  - {day_name}: {format_schedule_row(row_str)}")
-
-        blocked_cats = [CATEGORY_LABELS.get(c, c) for c in (pdata.get("blocked_categories") or [])]
-        lines += [
-            "",
-            f"NHÓM WEB ĐANG BỊ CHẶN: {', '.join(blocked_cats) if blocked_cats else 'Không có'}",
-            f"TÊN MIỀN BỊ CHẶN ĐÍCH DANH: {', '.join(pdata.get('blocked_domains') or []) or 'Không có'}",
-            f"TÊN MIỀN LUÔN CHO PHÉP (BAO GỒM MIỄN CHẶN NT6): {', '.join(pdata.get('allowed_domains') or []) or 'Mặc định NT6'}",
-            "",
-            f"CHẾ ĐỘ KIỂM SOÁT ỨNG DỤNG: {pdata.get('app_mode', 'blocklist')}",
-            "DANH SÁCH QUY TẮC ỨNG DỤNG: "
-            + (", ".join(a.get("name", "") for a in (pdata.get("apps") or [])) or "Không có"),
-            "",
-            f"QUY TẮC KHI MẤT MẠNG: {(pdata.get('offline') or {}).get('mode', 'fail_closed')} "
-            f"(tối đa {(pdata.get('offline') or {}).get('max_days', 3)} ngày)",
-        ]
-        self._set_text(self.txt_rules, "\n".join(lines))
-
-        # Tab 3: Lịch sử chặn gần đây
-        for item in self.tree_blocks.get_children():
-            self.tree_blocks.delete(item)
-        for blk in policy.get("recent_blocks") or []:
-            self.tree_blocks.insert("", tk.END, values=(blk["ts"][:19], blk["kind"], blk["subject"], blk["reason"]))
-
-        # Tab 4: Yêu cầu của trẻ
-        for item in self.tree_reqs.get_children():
-            self.tree_reqs.delete(item)
-        try:
-            reqs = self._ipc_get("/requests").get("items") or []
-            for r in reqs:
-                rtype_lbl = "Xin thêm giờ" if r.get("type") == "more_time" else "Báo chặn nhầm"
-                detail = f"+{r.get('minutes')} phút" if r.get("type") == "more_time" else (r.get("subject") or "")
-                st_lbl = STATUS_LABELS.get(r.get("status", ""), r.get("status", ""))
-                self.tree_reqs.insert(
-                    "",
-                    tk.END,
-                    values=(
-                        str(r.get("created_at", ""))[:16].replace("T", " "),
-                        rtype_lbl,
-                        detail,
-                        st_lbl,
-                        r.get("decision_note") or "",
-                    ),
-                )
+            self._last_status = self._ipc_get("/status")
+            self._last_policy = self._ipc_get("/policy")
+            try:
+                self._last_requests = self._ipc_get("/requests").get("items") or []
+            except Exception:
+                self._last_requests = []
+            self._connected = True
         except Exception:
-            pass
+            self._connected = False
+        self._render_all()
+
+    def _render_all(self) -> None:
+        th = self.t
+        status = self._last_status or {}
+        policy = self._last_policy or {}
+        q = status.get("quota") or {}
+
+        dev_name = status.get("device_name") or "bé ngoan"
+        self.badge_child.set_text_and_colors(dev_name, bg_outer=th["nav_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
+
+        if not self._connected:
+            self.badge_conn.set_text_and_colors("● Chưa kết nối", bg_outer=th["nav_bg"], bg_fill=th["pill_bg"], fg=th["text_muted"])
+        elif q.get("locked"):
+            self.badge_conn.set_text_and_colors("● Đang tạm khóa", bg_outer=th["nav_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
+        elif status.get("online"):
+            self.badge_conn.set_text_and_colors(f"● Trực tuyến · v{status.get('policy_version', 0)}", bg_outer=th["nav_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
+        else:
+            self.badge_conn.set_text_and_colors("● Ngoại tuyến", bg_outer=th["nav_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
+
+        self.page_today.render(status, policy)
+        self.page_requests.render(self._last_requests, policy.get("recent_blocks") or [])
+        self.page_rules.render(policy)
 
     def run(self) -> None:
         self.root.mainloop()
 
 
-def open_transparency_window(ipc_url: str = "http://127.0.0.1:47831", *, initial_tab: int = 0) -> None:
-    win = TransparencyWindow(ipc_url=ipc_url, initial_tab=initial_tab)
-    win.run()
+def open_transparency_window(
+    ipc_url: str = "http://127.0.0.1:47831",
+    *,
+    initial_tab: int = 0,
+    demo_data: dict[str, Any] | None = None,
+) -> None:
+    TransparencyWindow(ipc_url=ipc_url, initial_tab=initial_tab, demo_data=demo_data).run()

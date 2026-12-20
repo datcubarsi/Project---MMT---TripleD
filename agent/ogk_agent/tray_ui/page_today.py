@@ -62,9 +62,9 @@ class TodayPage(tk.Frame):
             font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
         ).pack(side=tk.RIGHT, padx=(10, 0))
 
-        hdr = tk.Frame(self, bg=th["bg"])
-        hdr.pack(fill=tk.X, pady=(4, 14))
-        hdr_left = tk.Frame(hdr, bg=th["bg"])
+        self.hdr = tk.Frame(self, bg=th["bg"])
+        self.hdr.pack(fill=tk.X, pady=(4, 14))
+        hdr_left = tk.Frame(self.hdr, bg=th["bg"])
         hdr_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         self.badge_top = PillBadge(
@@ -80,7 +80,7 @@ class TodayPage(tk.Frame):
         ).pack(anchor="w")
 
         PillButton(
-            hdr, text="🕒  Xin thêm giờ / Báo chặn nhầm", command=lambda: self._on_open_request("more_time", ""),
+            self.hdr, text="🕒  Xin thêm giờ / Báo chặn nhầm", command=lambda: self._on_open_request("more_time", ""),
             bg_outer=th["bg"], bg_fill=th["accent"], bg_hover=th["accent_hover"], fg="#ffffff",
             font=(FONT_FAMILY, 10, "bold"), pad_x=18, height=42,
         ).pack(side=tk.RIGHT, anchor="s", pady=(0, 4))
@@ -283,7 +283,7 @@ class TodayPage(tk.Frame):
             reason = q.get("lock_reason", "")
             r_text = LOCK_REASON_LABELS.get(reason, f"Đang tạm khóa ({reason})")
             self.lbl_lock_banner.configure(text=f"{r_text}. Em có thể gửi lời xin thêm giờ nếu cần làm bài tập nhé!")
-            self.lock_banner.pack(fill=tk.X, pady=(0, 12), before=self.winfo_children()[0])
+            self.lock_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
         else:
             self.lock_banner.pack_forget()
 

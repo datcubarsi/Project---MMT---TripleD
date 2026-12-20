@@ -25,13 +25,23 @@ log = logging.getLogger("ogk_agent.tray")
 
 
 def _make_shield_icon(color: str) -> Image.Image:
-    """Vẽ biểu tượng khiên OpenPact 64×64 bằng Pillow (không cần file .ico ngoài)."""
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    """Vẽ biểu tượng OpenPact bo góc sắc nét (2 vòng tròn đan xen + chấm trạng thái) bằng Pillow."""
+    scale = 4
+    s = 64 * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    shield = [(32, 4), (56, 14), (52, 40), (32, 60), (12, 40), (8, 14)]
-    draw.polygon(shield, fill=color, outline="#ffffff")
-    draw.ellipse((24, 22, 40, 38), fill="#ffffff")
-    return img
+    # Nền xanh navy bo góc hiện đại + viền trạng thái
+    draw.rounded_rectangle((4, 4, s - 5, s - 5), radius=int(s * 0.28), fill="#0f172a", outline=color, width=14)
+    stroke = 18
+    r = int(s * 0.18)
+    cy = s // 2
+    cx1 = int(s * 0.41)
+    cx2 = int(s * 0.59)
+    draw.ellipse((cx1 - r, cy - r, cx1 + r, cy + r), outline="#38bdf8", width=stroke)
+    draw.ellipse((cx2 - r, cy - r, cx2 + r, cy + r), outline="#818cf8", width=stroke)
+    ir = int(s * 0.065)
+    draw.ellipse((s // 2 - ir, cy - ir, s // 2 + ir, cy + ir), fill=color)
+    return img.resize((64, 64), Image.Resampling.LANCZOS)
 
 
 class TrayApp:
@@ -125,7 +135,8 @@ class TrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Mở màn hình minh bạch", lambda: self._launch_transparency(0), default=True),
             pystray.MenuItem("Xin thêm 15 phút", lambda: self._quick_request_more_time(15)),
-            pystray.MenuItem("Báo trang bị chặn nhầm", lambda: self._launch_transparency(3)),
+            pystray.MenuItem("Báo trang bị chặn nhầm", lambda: self._launch_transparency(1)),
+            pystray.MenuItem("Xem quy tắc & Nhật ký luật", lambda: self._launch_transparency(2)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Đóng biểu tượng khay", self.stop),
         )
