@@ -32,10 +32,11 @@ log = logging.getLogger("ogk_agent.dns_proxy")
 
 
 class WindowsDNSConfigurator:
-    """Cấu hình DNS các card mạng đang hoạt động trên Windows sang `127.0.0.1` và khôi phục an toàn khi dừng."""
+    """Cấu hình DNS (IPv4 & IPv6) các card mạng đang hoạt động trên Windows sang loopback và khôi phục an toàn khi dừng."""
 
-    def __init__(self, proxy_ip: str = "127.0.0.1") -> None:
+    def __init__(self, proxy_ip: str = "127.0.0.1", proxy_ipv6: str = "::1") -> None:
         self.proxy_ip = proxy_ip
+        self.proxy_ipv6 = proxy_ipv6
         self._backup: list[dict] = []
         self._applied = False
 
@@ -51,15 +52,33 @@ class WindowsDNSConfigurator:
             raise RuntimeError(proc.stderr.strip() or f"PowerShell exit {proc.returncode}")
         return proc.stdout.strip()
 
-    def apply(self) -> bool:
-        """Đổi DNS IPv4 của các adapter đang Up sang `127.0.0.1` (cần quyền Administrator)."""
+    @staticmethod
+    def _split_nameservers(raw: str | None, exclude: set[str]) -> list[str]:
+        if not raw:
+            return []
+        tokens = raw.replace(",", " ").split()
+        return [t.strip() for t in tokens if t.strip() and t.strip() not in exclude]
+
+    def flush_cache(self) -> None:
+        """Xóa bộ đệm DNS cục bộ của Windows để quy tắc chặn/khôi phục có hiệu lực ngay."""
+        if os.name != "nt":
+            return
+        try:
+            self._run_ps("Clear-DnsClientCache")
+        except Exception as exc:
+            log.debug("Không xóa được cache DNS Windows: %s", exc)
+
+    def apply(self, *, include_ipv6: bool = True) -> bool:
+        """Đổi DNS IPv4 (và IPv6 nếu proxy IPv6 chạy) của các adapter đang Up sang loopback (cần quyền Admin)."""
         if os.name != "nt":
             return False
         try:
             raw = self._run_ps(
                 "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | ForEach-Object {"
-                "  $cfg = Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4;"
-                "  [PSCustomObject]@{ifIndex=$_.ifIndex; Name=$_.Name; Addresses=@($cfg.ServerAddresses)}"
+                "  $guid = $_.InterfaceGuid;"
+                "  $v4 = (Get-ItemProperty -Path \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\$guid\" -Name NameServer -ErrorAction SilentlyContinue).NameServer;"
+                "  $v6 = (Get-ItemProperty -Path \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\$guid\" -Name NameServer -ErrorAction SilentlyContinue).NameServer;"
+                "  [PSCustomObject]@{ifIndex=$_.ifIndex; Name=$_.Name; StaticV4=$v4; StaticV6=$v6}"
                 "} | ConvertTo-Json -Compress"
             )
             if not raw:
@@ -67,32 +86,53 @@ class WindowsDNSConfigurator:
             parsed = json.loads(raw)
             adapters = parsed if isinstance(parsed, list) else [parsed]
             self._backup = adapters
+            ipv6_applied = 0
             for ad in adapters:
                 idx = int(ad["ifIndex"])
                 self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ('{self.proxy_ip}')")
+                if include_ipv6 and self.proxy_ipv6:
+                    try:
+                        self._run_ps(
+                            f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ('{self.proxy_ipv6}')"
+                        )
+                        ipv6_applied += 1
+                    except Exception as exc:
+                        log.debug("Bỏ qua cấu hình DNS IPv6 cho adapter %s: %s", ad.get("Name"), exc)
             self._applied = True
-            log.info("Đã trỏ DNS Windows sang %s cho %d adapter.", self.proxy_ip, len(adapters))
+            self.flush_cache()
+            log.info(
+                "Đã trỏ DNS Windows sang %s (và %s cho %d/%d adapter) & xóa DNS cache.",
+                self.proxy_ip,
+                self.proxy_ipv6 if include_ipv6 else "không dùng IPv6",
+                ipv6_applied,
+                len(adapters),
+            )
             return True
         except Exception as exc:
             log.warning("Không thể tự cấu hình DNS Windows (cần quyền Admin): %s", exc)
             return False
 
     def restore(self) -> None:
-        """Khôi phục cấu hình DNS ban đầu (hoặc về DHCP) khi agent dừng."""
+        """Khôi phục cấu hình DNS ban đầu (hoặc về DHCP/tự động cho cả IPv4 & IPv6) khi agent dừng."""
         if os.name != "nt" or not self._applied:
             return
+        exclude = {self.proxy_ip, self.proxy_ipv6}
         for ad in self._backup:
             try:
                 idx = int(ad["ifIndex"])
-                addrs = [a for a in (ad.get("Addresses") or []) if a and a != self.proxy_ip]
-                if addrs:
-                    joined = ",".join(f"'{a}'" for a in addrs)
+                self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ResetServerAddresses")
+                v4_addrs = self._split_nameservers(ad.get("StaticV4"), exclude)
+                if v4_addrs:
+                    joined = ",".join(f"'{a}'" for a in v4_addrs)
                     self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ({joined})")
-                else:
-                    self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ResetServerAddresses")
+                v6_addrs = self._split_nameservers(ad.get("StaticV6"), exclude)
+                if v6_addrs:
+                    joined = ",".join(f"'{a}'" for a in v6_addrs)
+                    self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ({joined})")
             except Exception as exc:
                 log.warning("Lỗi khôi phục DNS cho adapter %s: %s", ad.get("Name"), exc)
         self._applied = False
+        self.flush_cache()
         log.info("Đã khôi phục cấu hình DNS gốc của Windows.")
 
 
@@ -102,6 +142,18 @@ class _ThreadingUDPServer(socketserver.ThreadingMixIn, socketserver.UDPServer):
 
 
 class _ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class _ThreadingUDPServer6(socketserver.ThreadingMixIn, socketserver.UDPServer):
+    address_family = socket.AF_INET6
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class _ThreadingTCPServer6(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    address_family = socket.AF_INET6
     daemon_threads = True
     allow_reuse_address = True
 
@@ -135,6 +187,8 @@ class LocalDNSProxy:
         self._sys_dns = WindowsDNSConfigurator(proxy_ip=host) if configure_system_dns else None
         self._udp_server: _ThreadingUDPServer | None = None
         self._tcp_server: _ThreadingTCPServer | None = None
+        self._udp_server6: _ThreadingUDPServer6 | None = None
+        self._tcp_server6: _ThreadingTCPServer6 | None = None
         self._threads: list[threading.Thread] = []
 
         self._cache_lock = threading.Lock()
@@ -281,8 +335,30 @@ class LocalDNSProxy:
         t_tcp.start()
         self._threads = [t_udp, t_tcp]
 
+        # Mở song song DNS Proxy trên IPv6 loopback (::1) để chặn lọt truy vấn qua DNS IPv6 của nhà mạng
+        if self.host in ("127.0.0.1", "localhost"):
+            try:
+                self._udp_server6 = _ThreadingUDPServer6(("::1", self.port), UDPHandler)
+                self._tcp_server6 = _ThreadingTCPServer6(("::1", self.port), TCPHandler)
+                t_udp6 = threading.Thread(target=self._udp_server6.serve_forever, name="ogk-dns-udp6", daemon=True)
+                t_tcp6 = threading.Thread(target=self._tcp_server6.serve_forever, name="ogk-dns-tcp6", daemon=True)
+                t_udp6.start()
+                t_tcp6.start()
+                self._threads.extend([t_udp6, t_tcp6])
+                log.info("DNS Proxy IPv6 đã lắng nghe tại [::1]:%d (UDP/TCP)", self.port)
+            except OSError as exc:
+                log.warning("Không thể mở DNS Proxy IPv6 tại [::1]:%d (%s)", self.port, exc)
+                for srv in (self._udp_server6, self._tcp_server6):
+                    if srv is not None:
+                        try:
+                            srv.server_close()
+                        except Exception:
+                            pass
+                self._udp_server6 = None
+                self._tcp_server6 = None
+
         if self._sys_dns and self.port == 53:
-            self._sys_dns.apply()
+            self._sys_dns.apply(include_ipv6=(self._udp_server6 is not None))
 
         log.info("DNS Proxy đã lắng nghe tại %s:%d (UDP/TCP)", self.host, self.port)
         return True
@@ -290,7 +366,7 @@ class LocalDNSProxy:
     def stop(self) -> None:
         if self._sys_dns:
             self._sys_dns.restore()
-        for srv in (self._udp_server, self._tcp_server):
+        for srv in (self._udp_server, self._tcp_server, self._udp_server6, self._tcp_server6):
             if srv is not None:
                 try:
                     srv.shutdown()
@@ -299,6 +375,8 @@ class LocalDNSProxy:
                     pass
         self._udp_server = None
         self._tcp_server = None
+        self._udp_server6 = None
+        self._tcp_server6 = None
         for t in self._threads:
             t.join(timeout=3.0)
         self._threads.clear()
