@@ -77,8 +77,3 @@ python -m ogk_agent.service stop
 python -m ogk_agent.service remove
 ```
 
-Khi chạy production với đầy đủ chức năng khóa hệ thống và lọc DNS toàn máy, đặt biến môi trường hệ thống:
-- `OGK_SERVER_URL`: URL HTTPS của server (VD: `https://openpact.example.com`).
-- `OGK_TLS_PINS`: Danh sách pin SPKI/Cert cách nhau dấu phẩy (VD: `sha256/<primary>,sha256/<backup>`).
-- `OGK_CONFIGURE_SYSTEM_DNS=true`: Tự động trỏ DNS adapter Windows về `127.0.0.1:53` và khôi phục khi dừng service.
-- `OGK_ENFORCE_OS_LOCK=true`: Gọi `LockWorkStation()` khi hết hạn mức, ngoài khung giờ 7×48 hoặc nhận lệnh `lock`.
