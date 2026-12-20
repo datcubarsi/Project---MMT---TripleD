@@ -19,6 +19,8 @@ Mở **Command Prompt (`cmd`)** tại thư mục gốc `Project---MMT---TripleD`
 
 ```cmd
 git clone https://github.com/datcubarsi/Project---MMT---TripleD.git
+```
+```cmd
 cd Project---MMT---TripleD
 ```
 
@@ -44,8 +46,14 @@ Phù hợp để tự chạy thử, kiểm tra tính năng hoặc demo nhanh tr�
 
 ```cmd
 cd server
+```
+```cmd
 set OGK_COOKIE_SECURE=false
+```
+```cmd
 python -m app.scripts.seed_demo
+```
+```cmd
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
@@ -65,6 +73,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 ```cmd
 cd agent
+```
+```cmd
 python -m ogk_agent.service enroll --server http://127.0.0.1:8000 --code MA_8_KY_TU_VUA_COPY --name "May-Cua-Be"
 ```
 
@@ -110,8 +120,14 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
 3. **Chạy Server cho phép máy khác kết nối (`--host 0.0.0.0`)**:
    ```cmd
    cd server
+   ```
+   ```cmd
    set OGK_COOKIE_SECURE=false
+   ```
+   ```cmd
    python -m app.scripts.seed_demo
+   ```
+   ```cmd
    python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
    ```
 4. Mở trình duyệt vào `http://127.0.0.1:8000` → đăng nhập → vào hồ sơ bé → bấm **`Tạo mã ghép 8 ký tự`**.
@@ -131,11 +147,15 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
 3. **Ghép đôi với Máy 1** *(làm 1 lần)*:
    ```cmd
    cd agent
+   ```
+   ```cmd
    python -m ogk_agent.service enroll --server http://192.168.1.15:8000 --code MA_8_KY_TU_VUA_COPY --name "May-Cua-Be"
    ```
 4. **Chạy Agent** *(mở CMD bằng **Run as Administrator** để chặn web thật trên trình duyệt & khóa màn hình thật)*:
    ```cmd
    cd agent
+   ```
+   ```cmd
    python -m ogk_agent.service run --dns-port 53 --system-dns --enforce-lock --tray
    ```
    *(Nếu chỉ muốn test nhẹ không khóa màn hình / không đổi DNS toàn máy, chạy: `python -m ogk_agent.service run --dns-port 5353 --tray`.)*
