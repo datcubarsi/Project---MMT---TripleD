@@ -589,6 +589,25 @@ def child_requests_page(request: Request, child_id: str | None = None, db: Sessi
     return _render(request, "child/requests.html", ctx)
 
 
+_DAY_NAMES = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
+
+
+def _format_schedule_row(row: str) -> str:
+    if len(row) != 48:
+        return "07:00–21:00"
+    ranges: list[str] = []
+    start: int | None = None
+    for i, ch in enumerate(row):
+        if ch == "1" and start is None:
+            start = i
+        elif ch != "1" and start is not None:
+            ranges.append(f"{start // 2:02d}:{(start % 2) * 30:02d}–{i // 2:02d}:{(i % 2) * 30:02d}")
+            start = None
+    if start is not None:
+        ranges.append(f"{start // 2:02d}:{(start % 2) * 30:02d}–24:00")
+    return ", ".join(ranges) if ranges else "Không có khung giờ mở"
+
+
 @router.get("/child/transparency", response_class=HTMLResponse)
 def child_transparency(request: Request, child_id: str | None = None, db: Session = Depends(get_db)):
     sess = _get_session_optional(request, db)
@@ -597,6 +616,60 @@ def child_transparency(request: Request, child_id: str | None = None, db: Sessio
     ctx, target_db = _child_base_context(db, sess, "transparency", child_id)
     ctx["nt6_domains"] = list(always_allowed_domains())
     ctx["audit_items"] = _build_audit_vm(db, target_db.id, is_parent=False) if target_db else []
+
+    schedule_rows: list[dict[str, str]] = []
+    rules_summary: dict[str, Any] | None = None
+    recent_blocks: list[dict[str, str]] = []
+
+    if target_db is not None:
+        pol = get_or_create_policy(db, target_db.id)
+        eff = effective_data(pol.data)
+        sched = eff.get("schedule") or ["1" * 48] * 7
+        for idx, day_name in enumerate(_DAY_NAMES):
+            row_str = sched[idx] if idx < len(sched) else ""
+            schedule_rows.append({"day": day_name, "hours": _format_schedule_row(row_str)})
+
+        blocked_cats = [CATEGORY_LABELS.get(c, c) for c in (eff.get("blocked_categories") or [])]
+        blocked_doms = list(pol.data.get("blocked_domains") or [])
+        allowed_doms = list(pol.data.get("allowed_domains") or [])
+        app_mode = str(eff.get("app_mode", "blocklist"))
+        app_names = [str(a.get("name", "")) for a in (eff.get("apps") or []) if a.get("name")]
+        offline = eff.get("offline") or {}
+
+        rules_summary = {
+            "version": pol.version,
+            "weekday_str": _fmt_min(int(eff.get("quota_weekday_min", 90))),
+            "weekend_str": _fmt_min(int(eff.get("quota_weekend_min", 180))),
+            "blocked_categories": blocked_cats,
+            "blocked_domains": blocked_doms,
+            "allowed_domains": allowed_doms,
+            "app_mode": app_mode,
+            "app_names": app_names,
+            "offline_mode": str(offline.get("mode", "fail_closed")),
+            "offline_max_days": int(offline.get("max_days", 3)),
+        }
+
+        blk_events = db.scalars(
+            select(Event)
+            .where(Event.child_id == target_db.id, Event.type.in_(report_svc.BLOCK_TYPES))
+            .order_by(desc(Event.ts))
+            .limit(15)
+        ).all()
+        for ev in blk_events:
+            kind = "domain" if ev.type == "blocked_domain" else "app"
+            recent_blocks.append(
+                {
+                    "ts_str": _fmt_dt(ev.ts),
+                    "kind": kind,
+                    "kind_label": "Web" if kind == "domain" else "App",
+                    "subject": ev.subject or "",
+                    "reason": "Trang web thuộc quy tắc chặn" if kind == "domain" else "Ứng dụng thuộc quy tắc chặn",
+                }
+            )
+
+    ctx["schedule_rows"] = schedule_rows
+    ctx["rules_summary"] = rules_summary
+    ctx["recent_blocks"] = recent_blocks
     return _render(request, "child/transparency.html", ctx)
 
 
