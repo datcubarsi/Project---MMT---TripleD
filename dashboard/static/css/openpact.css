@@ -2,55 +2,39 @@
    OpenPact — Design System (Editorial Soft-Bento + Aurora Mesh + macOS Vibrancy)
    ========================================================================== */
 
-:root {
+:root,
+[data-theme="light"] {
   --ease-pro: cubic-bezier(0.22, 1, 0.36, 1);
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
-  /* Default Theme: Cực Quang Sương Mai (Aurora) */
-  --bg-base: #f4f6fb;
-  --orb-1: rgba(99, 102, 241, 0.24);
-  --orb-2: rgba(16, 185, 129, 0.20);
-  --orb-3: rgba(56, 189, 248, 0.22);
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: rgba(79, 70, 229, 0.10);
-  --surface-glass: rgba(255, 255, 255, 0.78);
-  --surface-card: rgba(255, 255, 255, 0.86);
-  --border-subtle: rgba(15, 23, 42, 0.07);
+  /* Default Theme: Sáng (Light) */
+  color-scheme: light;
+  --bg-base: #f8fafc;
+  --orb-1: rgba(56, 189, 248, 0.10);
+  --orb-2: rgba(148, 163, 184, 0.08);
+  --orb-3: rgba(99, 102, 241, 0.07);
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --surface-glass: rgba(255, 255, 255, 0.90);
+  --surface-card: rgba(255, 255, 255, 0.96);
+  --border-subtle: rgba(15, 23, 42, 0.08);
 }
 
-[data-theme="dawn"] {
-  /* Bình Minh Lụa Ấm */
-  --bg-base: #faf6f2;
-  --orb-1: rgba(251, 146, 60, 0.24);
-  --orb-2: rgba(244, 114, 182, 0.20);
-  --orb-3: rgba(250, 204, 21, 0.18);
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
-  --accent-soft: rgba(234, 88, 12, 0.10);
-}
-
-[data-theme="nordic"] {
-  /* Sương Hồ Bắc Âu */
-  --bg-base: #f2f7fa;
-  --orb-1: rgba(14, 165, 233, 0.22);
-  --orb-2: rgba(99, 102, 241, 0.18);
-  --orb-3: rgba(45, 212, 191, 0.20);
-  --accent: #0284c7;
-  --accent-hover: #0369a1;
-  --accent-soft: rgba(2, 132, 199, 0.10);
-}
-
-[data-theme="forest"] {
-  /* Rừng Sương Mờ */
-  --bg-base: #f3f7f5;
-  --orb-1: rgba(16, 185, 129, 0.22);
-  --orb-2: rgba(132, 204, 22, 0.18);
-  --orb-3: rgba(20, 184, 166, 0.20);
-  --accent: #059669;
-  --accent-hover: #047857;
-  --accent-soft: rgba(5, 150, 105, 0.10);
+[data-theme="dark"] {
+  /* Tối (Dark) */
+  color-scheme: dark;
+  --bg-base: #020617;
+  --orb-1: rgba(99, 102, 241, 0.22);
+  --orb-2: rgba(56, 189, 248, 0.14);
+  --orb-3: rgba(16, 185, 129, 0.12);
+  --accent: #818cf8;
+  --accent-hover: #6366f1;
+  --accent-soft: rgba(129, 140, 248, 0.18);
+  --surface-glass: rgba(15, 23, 42, 0.80);
+  --surface-card: rgba(15, 23, 42, 0.84);
+  --border-subtle: rgba(148, 163, 184, 0.16);
 }
 
 html, body {
@@ -59,7 +43,7 @@ html, body {
   color: #0f172a;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.6s var(--ease-pro);
+  transition: background-color 0.6s var(--ease-pro), color 0.35s var(--ease-pro);
 }
 
 .font-mono { font-family: var(--font-mono); }
@@ -431,3 +415,219 @@ input[type="range"].pro-range::-webkit-slider-thumb:hover {
   box-shadow: 0 0 0 4px var(--accent-soft);
   transform: translateY(-1px);
 }
+
+/* ---------- Dark Theme Overrides ---------- */
+[data-theme="dark"],
+[data-theme="dark"] body {
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .dot-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+}
+
+[data-theme="dark"] .film-grain {
+  opacity: 0.02;
+}
+
+[data-theme="dark"] .glass-nav {
+  border-color: rgba(148, 163, 184, 0.16);
+  box-shadow:
+    0 12px 34px -12px rgba(2, 6, 23, 0.65),
+    0 1px 2px rgba(2, 6, 23, 0.40),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="dark"] .pro-card {
+  box-shadow:
+    0 1px 2px rgba(2, 6, 23, 0.45),
+    0 14px 32px -14px rgba(2, 6, 23, 0.60),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="dark"] .pro-card::before {
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(129, 140, 248, 0.12),
+    transparent 60%
+  );
+}
+
+[data-theme="dark"] .pro-card:hover {
+  border-color: rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 20px 44px -16px rgba(2, 6, 23, 0.72),
+    0 2px 8px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .dark-pro-card {
+  border-color: rgba(148, 163, 184, 0.20);
+}
+
+[data-theme="dark"] .pro-btn-primary {
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 20px -6px rgba(2, 6, 23, 0.65);
+}
+[data-theme="dark"] .pro-btn-primary:hover {
+  background: linear-gradient(180deg, #475569 0%, #1e293b 100%);
+}
+
+[data-theme="dark"] .pro-btn-accent {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 18px -4px rgba(129, 140, 248, 0.40);
+}
+
+[data-theme="dark"] .pro-btn-ghost {
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-theme="dark"] .pro-btn-ghost:hover {
+  background: rgba(51, 65, 85, 0.85);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+[data-theme="dark"] .pill-track {
+  background: rgba(2, 6, 23, 0.55);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+[data-theme="dark"] .pill-indicator {
+  background: rgba(51, 65, 85, 0.92);
+  box-shadow:
+    0 2px 10px -2px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+[data-theme="dark"] .tinted-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+[data-theme="dark"] .tinted-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
+[data-theme="dark"] .tinted-rose {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.28);
+}
+[data-theme="dark"] .tinted-indigo {
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.30);
+}
+[data-theme="dark"] .tinted-slate {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.24);
+}
+
+[data-theme="dark"] .pro-switch {
+  background: #334155;
+}
+
+[data-theme="dark"] input[type="range"].pro-range {
+  background: #334155;
+}
+[data-theme="dark"] input[type="range"].pro-range::-webkit-slider-thumb {
+  background: #e2e8f0;
+  border-color: #0f172a;
+}
+
+[data-theme="dark"] .sonner-toast {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.20);
+  box-shadow:
+    0 18px 44px -12px rgba(2, 6, 23, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="dark"] .pin-box {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  color: #f1f5f9;
+  background-color: rgba(15, 23, 42, 0.88);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #64748b;
+}
+
+/* Dark theme adapters for Tailwind utility classes used in templates */
+[data-theme="dark"] .text-slate-900 { color: #f1f5f9; }
+[data-theme="dark"] .text-slate-800 { color: #e2e8f0; }
+[data-theme="dark"] .text-slate-700 { color: #cbd5e1; }
+[data-theme="dark"] .text-slate-600 { color: #94a3b8; }
+[data-theme="dark"] .text-slate-500 { color: #94a3b8; }
+[data-theme="dark"] .text-slate-400 { color: #94a3b8; }
+[data-theme="dark"] .hover\:text-slate-900:hover { color: #f8fafc; }
+
+[data-theme="dark"] .text-indigo-900 { color: #e0e7ff; }
+[data-theme="dark"] .text-indigo-700,
+[data-theme="dark"] .text-indigo-600 { color: #a5b4fc; }
+[data-theme="dark"] .text-emerald-900 { color: #d1fae5; }
+[data-theme="dark"] .text-emerald-700 { color: #6ee7b7; }
+[data-theme="dark"] .text-amber-600 { color: #fcd34d; }
+[data-theme="dark"] .text-rose-700,
+[data-theme="dark"] .text-rose-600,
+[data-theme="dark"] .text-rose-500 { color: #fda4af; }
+
+[data-theme="dark"] .bg-white { background-color: rgba(15, 23, 42, 0.90); }
+[data-theme="dark"] .bg-white\/90 { background-color: rgba(15, 23, 42, 0.88); }
+[data-theme="dark"] .bg-white\/85 { background-color: rgba(15, 23, 42, 0.82); }
+[data-theme="dark"] .bg-white\/80 { background-color: rgba(15, 23, 42, 0.78); }
+[data-theme="dark"] .bg-white\/70 { background-color: rgba(15, 23, 42, 0.68); }
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-50\/90 { background-color: rgba(30, 41, 59, 0.62); }
+[data-theme="dark"] .bg-slate-100 { background-color: rgba(51, 65, 85, 0.62); }
+[data-theme="dark"] .bg-slate-100\/80 { background-color: rgba(51, 65, 85, 0.72); }
+[data-theme="dark"] .bg-slate-200,
+[data-theme="dark"] .bg-slate-200\/80,
+[data-theme="dark"] .bg-slate-200\/70 { background-color: rgba(51, 65, 85, 0.76); }
+[data-theme="dark"] .bg-slate-900 {
+  background-color: #1e293b;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
+}
+[data-theme="dark"] .bg-indigo-50\/70,
+[data-theme="dark"] .bg-indigo-50\/80 { background-color: rgba(99, 102, 241, 0.16); }
+[data-theme="dark"] .bg-rose-50 { background-color: rgba(244, 63, 94, 0.14); }
+
+[data-theme="dark"] .hover\:bg-white\/80:hover,
+[data-theme="dark"] .hover\:bg-white\/70:hover,
+[data-theme="dark"] .hover\:bg-slate-100:hover,
+[data-theme="dark"] .hover\:bg-slate-100\/80:hover {
+  background-color: rgba(51, 65, 85, 0.65);
+}
+[data-theme="dark"] .hover\:bg-indigo-50:hover { background-color: rgba(99, 102, 241, 0.20); }
+[data-theme="dark"] .hover\:bg-rose-50:hover { background-color: rgba(244, 63, 94, 0.20); }
+
+[data-theme="dark"] .border-slate-100,
+[data-theme="dark"] .border-slate-200,
+[data-theme="dark"] .border-slate-200\/70,
+[data-theme="dark"] .border-slate-200\/80,
+[data-theme="dark"] .border-slate-300 {
+  border-color: rgba(148, 163, 184, 0.20);
+}
+[data-theme="dark"] .border-slate-900 { border-color: #818cf8; }
+[data-theme="dark"] .ring-slate-900 { --tw-ring-color: #818cf8; }
+[data-theme="dark"] .ring-slate-900\/10 { --tw-ring-color: rgba(148, 163, 184, 0.25); }
+[data-theme="dark"] .ring-black\/10 { --tw-ring-color: rgba(255, 255, 255, 0.22); }
+[data-theme="dark"] .ring-white { --tw-ring-color: #0f172a; }

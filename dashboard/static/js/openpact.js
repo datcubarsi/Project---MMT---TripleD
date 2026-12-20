@@ -13,14 +13,12 @@
   /* ---------- 1. Aurora Theme Studio ---------- */
   const THEME_KEY = "openpact_aurora_theme";
   const THEME_LABELS = {
-    aurora: "Cực Quang Sương Mai",
-    dawn: "Bình Minh Lụa Ấm",
-    nordic: "Sương Hồ Bắc Âu",
-    forest: "Rừng Sương Mờ",
+    light: "Sáng",
+    dark: "Tối",
   };
 
   function applyTheme(theme, silent = true) {
-    const valid = THEME_LABELS[theme] ? theme : "aurora";
+    const valid = THEME_LABELS[theme] ? theme : "light";
     document.documentElement.setAttribute("data-theme", valid);
     localStorage.setItem(THEME_KEY, valid);
     document.querySelectorAll("[data-theme-option]").forEach((btn) => {
@@ -798,7 +796,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    applyTheme(localStorage.getItem(THEME_KEY) || "aurora", true);
+    applyTheme(localStorage.getItem(THEME_KEY) || "light", true);
     bindSpotlights();
     initPomodoro();
     initPasswordMeter();
