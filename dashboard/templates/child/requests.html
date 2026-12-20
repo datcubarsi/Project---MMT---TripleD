@@ -15,16 +15,18 @@
     <h1 class="text-xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Gửi đề xuất tới Bố/Mẹ</h1>
     <p class="text-xs text-slate-500 mt-1">Em có thể xin thêm thời gian làm bài hoặc báo nếu trang học tập bị chặn nhầm.</p>
 
+    {% set prefill_type = request.query_params.get('type', 'more_time') %}
+    {% set prefill_subject = request.query_params.get('subject', '') %}
     <form onsubmit="submitChildWebRequest(event, '{{ c.id }}')" class="mt-5 space-y-4">
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">Loại yêu cầu</label>
         <select name="type" onchange="document.getElementById('req-mins-wrap').classList.toggle('hidden', this.value !== 'more_time'); document.getElementById('req-subj-wrap').classList.toggle('hidden', this.value !== 'false_block');"
           class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold">
-          <option value="more_time">Xin thêm giờ dùng máy</option>
-          <option value="false_block">Em nghĩ trang/app này bị chặn nhầm</option>
+          <option value="more_time" {{ 'selected' if prefill_type != 'false_block' else '' }}>Xin thêm giờ dùng máy</option>
+          <option value="false_block" {{ 'selected' if prefill_type == 'false_block' else '' }}>Em nghĩ trang/app này bị chặn nhầm</option>
         </select>
       </div>
-      <div id="req-mins-wrap">
+      <div id="req-mins-wrap" class="{{ 'hidden' if prefill_type == 'false_block' else '' }}">
         <label class="block text-xs font-bold text-slate-700 mb-1.5">Số phút muốn xin thêm</label>
         <select name="minutes" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm">
           <option value="15">15 phút</option>
@@ -32,9 +34,9 @@
           <option value="45">45 phút</option>
         </select>
       </div>
-      <div id="req-subj-wrap" class="hidden">
+      <div id="req-subj-wrap" class="{{ '' if prefill_type == 'false_block' else 'hidden' }}">
         <label class="block text-xs font-bold text-slate-700 mb-1.5">Tên miền hoặc tên app bị chặn nhầm</label>
-        <input type="text" name="subject" placeholder="VD: scratch.mit.edu" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono" />
+        <input type="text" name="subject" value="{{ prefill_subject }}" placeholder="VD: scratch.mit.edu" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-mono" />
       </div>
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">Lời nhắn cho Bố/Mẹ</label>
