@@ -536,6 +536,9 @@ input[type="range"].pro-range::-webkit-slider-thumb:hover {
 [data-theme="dark"] .pro-switch {
   background: #334155;
 }
+[data-theme="dark"] .pro-switch[data-checked="true"] {
+  background: #10b981;
+}
 
 [data-theme="dark"] input[type="range"].pro-range {
   background: #334155;
