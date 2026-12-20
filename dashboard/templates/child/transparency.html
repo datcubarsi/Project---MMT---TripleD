@@ -168,27 +168,28 @@
 
   <!-- Hàng 4: NT5 - Nhật ký thay đổi luật của Bố/Mẹ -->
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
-    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký thay đổi luật của Bố/Mẹ</h2>
-    <p class="text-xs text-slate-500 mb-4">Mỗi khi Bố/Mẹ thay đổi giờ chơi hoặc danh sách web, hệ thống đều ghi rõ lại tại đây để em biết.</p>
+    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký thay đổi quy tắc &amp; điều khiển</h2>
+    <p class="text-xs text-slate-500 mb-4">Mỗi khi Bố/Mẹ thay đổi giờ chơi, mở khóa máy hoặc duyệt yêu cầu, hệ thống đều ghi rõ lại tại đây để em biết.</p>
     {% if audit_items %}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs">
         <thead>
           <tr class="border-b border-slate-200 text-slate-500">
-            <th class="py-2 pr-3">Thời gian</th>
-            <th class="py-2 pr-3">Thay đổi</th>
-            <th class="py-2">Chi tiết</th>
+            <th class="py-2.5 pr-3 font-semibold">Thời gian</th>
+            <th class="py-2.5 pr-3 font-semibold">Hoạt động</th>
+            <th class="py-2.5 pr-3 font-semibold">Người thực hiện</th>
+            <th class="py-2.5 font-semibold">Nội dung chi tiết</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for a in audit_items %}
-          <tr>
-            <td class="py-2 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{{ a.ts_str }}</td>
-            <td class="py-2 pr-3 font-bold text-slate-900">{{ a.action }}</td>
-            <td class="py-2 text-[11px] text-slate-600">
-              {% if a.old_value %}cũ: <span class="font-mono">{{ a.old_value.get('version', a.old_value) if a.old_value is mapping else a.old_value }}</span> → {% endif %}
-              {% if a.new_value %}mới: <span class="font-mono">{{ a.new_value.get('version', a.new_value) if a.new_value is mapping else a.new_value }}</span>{% endif %}
+          <tr class="hover:bg-slate-50/70 transition-colors">
+            <td class="py-3 pr-3 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">{{ a.ts_str }}</td>
+            <td class="py-3 pr-3 whitespace-nowrap">
+              <span class="{{ a.badge_class }} px-2.5 py-1 rounded-full text-[11px] font-bold inline-block">{{ a.action_label }}</span>
             </td>
+            <td class="py-3 pr-3 font-semibold text-slate-800 whitespace-nowrap">{{ a.actor_label }}</td>
+            <td class="py-3 text-xs text-slate-700">{{ a.detail_text }}</td>
           </tr>
           {% endfor %}
         </tbody>

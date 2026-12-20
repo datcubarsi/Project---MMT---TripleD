@@ -375,6 +375,224 @@ def _build_report_vm(db: Session, child: Child) -> dict[str, Any]:
     }
 
 
+def _fmt_domain_sample(items: list[str], limit: int = 3) -> str:
+    if len(items) <= limit:
+        return ", ".join(items)
+    return f"{', '.join(items[:limit])} (+{len(items) - limit} trang khác)"
+
+
+def _summarize_policy_diff(old: dict[str, Any] | None, new: dict[str, Any] | None) -> str:
+    old_d = old if isinstance(old, dict) else {}
+    new_d = new if isinstance(new, dict) else {}
+    if not old_d and set(new_d.keys()) <= {"version"}:
+        ver = new_d.get("version")
+        return f"Áp dụng bộ quy tắc mới (phiên bản v{ver})" if ver else "Áp dụng bộ quy tắc mới"
+
+    changes: list[str] = []
+    if old_d.get("quota_weekday_min") != new_d.get("quota_weekday_min") and new_d.get("quota_weekday_min") is not None:
+        if old_d.get("quota_weekday_min") is not None:
+            changes.append(
+                f"Giờ ngày thường: {_fmt_min(old_d['quota_weekday_min'])} → {_fmt_min(new_d['quota_weekday_min'])}"
+            )
+        else:
+            changes.append(f"Giờ ngày thường: {_fmt_min(new_d['quota_weekday_min'])}")
+
+    if old_d.get("quota_weekend_min") != new_d.get("quota_weekend_min") and new_d.get("quota_weekend_min") is not None:
+        if old_d.get("quota_weekend_min") is not None:
+            changes.append(
+                f"Giờ cuối tuần: {_fmt_min(old_d['quota_weekend_min'])} → {_fmt_min(new_d['quota_weekend_min'])}"
+            )
+        else:
+            changes.append(f"Giờ cuối tuần: {_fmt_min(new_d['quota_weekend_min'])}")
+
+    old_bc = set(old_d.get("blocked_categories") or [])
+    new_bc = set(new_d.get("blocked_categories") or [])
+    added_bc = sorted(new_bc - old_bc)
+    removed_bc = sorted(old_bc - new_bc)
+    if added_bc:
+        changes.append("Chặn thêm nhóm: " + ", ".join(CATEGORY_LABELS.get(c, c) for c in added_bc))
+    if removed_bc:
+        changes.append("Bỏ chặn nhóm: " + ", ".join(CATEGORY_LABELS.get(c, c) for c in removed_bc))
+
+    old_bd = set(old_d.get("blocked_domains") or [])
+    new_bd = set(new_d.get("blocked_domains") or [])
+    added_bd = sorted(new_bd - old_bd)
+    removed_bd = sorted(old_bd - new_bd)
+    if added_bd:
+        changes.append(f"Chặn thêm trang: {_fmt_domain_sample(added_bd)}")
+    if removed_bd:
+        changes.append(f"Bỏ chặn trang: {_fmt_domain_sample(removed_bd)}")
+
+    old_ad = set(old_d.get("allowed_domains") or [])
+    new_ad = set(new_d.get("allowed_domains") or [])
+    added_ad = sorted(new_ad - old_ad)
+    removed_ad = sorted(old_ad - new_ad)
+    if added_ad:
+        changes.append(f"Cho phép thêm trang: {_fmt_domain_sample(added_ad)}")
+    if removed_ad:
+        changes.append(f"Bỏ cho phép trang: {_fmt_domain_sample(removed_ad)}")
+
+    if old_d.get("category_budgets_min") != new_d.get("category_budgets_min"):
+        changes.append("Điều chỉnh giới hạn giờ theo nhóm web")
+    if old_d.get("schedule") != new_d.get("schedule"):
+        changes.append("Thay đổi khung giờ được phép trong tuần")
+    if old_d.get("apps") != new_d.get("apps") or old_d.get("app_mode") != new_d.get("app_mode"):
+        changes.append("Cập nhật quy tắc ứng dụng")
+    if old_d.get("offline") != new_d.get("offline"):
+        changes.append("Cập nhật quy tắc khi mất mạng")
+
+    if changes:
+        return " · ".join(changes)
+    if new_d.get("version"):
+        return f"Áp dụng bộ quy tắc (phiên bản v{new_d['version']})"
+    return "Đã lưu thay đổi quy tắc sử dụng"
+
+
+def _format_audit_entry(
+    row: AuditLog,
+    *,
+    is_parent: bool,
+    child_name: str,
+    users_map: dict[str, User],
+    device_names: dict[str, str],
+    req_map: dict[str, ChildRequest],
+) -> dict[str, Any]:
+    new = row.new_value if isinstance(row.new_value, dict) else {}
+    old = row.old_value if isinstance(row.old_value, dict) else {}
+    req_id = str(new.get("request_id") or "")
+    linked_req = req_map.get(req_id)
+
+    action = row.action
+    action_label = "Hoạt động hệ thống"
+    badge_class = "tinted-slate"
+    detail = "Đã ghi nhận thay đổi trong hệ thống"
+
+    if action == "request.decided":
+        decision = new.get("decision")
+        rtype = new.get("type") or (linked_req.type if linked_req else "")
+        subj = new.get("subject") or new.get("allowed_domain") or (linked_req.subject if linked_req else None)
+        mins = new.get("minutes") or (linked_req.minutes if linked_req else None)
+        pushed = new.get("pushed")
+        if decision == "approve":
+            action_label = "Đã duyệt yêu cầu"
+            badge_class = "tinted-emerald"
+            if rtype == "more_time":
+                detail = f"Đồng ý cho con thêm {mins} phút sử dụng" if mins else "Đồng ý yêu cầu xin thêm thời gian"
+                if pushed is True:
+                    detail += " (đã gửi xuống máy)"
+                elif pushed is False:
+                    detail += " (chờ máy kết nối mạng)"
+            else:
+                detail = f"Đồng ý mở chặn trang web {subj}" if subj else "Đồng ý mở chặn trang web bị chặn nhầm"
+        else:
+            action_label = "Chưa duyệt yêu cầu"
+            badge_class = "tinted-rose"
+            if rtype == "more_time":
+                detail = f"Chưa đồng ý yêu cầu xin thêm {mins} phút" if mins else "Chưa đồng ý yêu cầu xin thêm thời gian"
+            else:
+                detail = f"Chưa đồng ý mở chặn trang web {subj}" if subj else "Chưa đồng ý yêu cầu mở chặn trang web"
+
+    elif action == "request.create":
+        action_label = "Gửi yêu cầu"
+        badge_class = "tinted-indigo"
+        rtype = new.get("type") or (linked_req.type if linked_req else "")
+        subj = new.get("subject") or (linked_req.subject if linked_req else None)
+        mins = new.get("minutes") or (linked_req.minutes if linked_req else None)
+        if rtype == "more_time":
+            detail = f"Xin thêm {mins} phút sử dụng máy" if mins else "Xin thêm thời gian sử dụng máy"
+        else:
+            detail = f"Báo trang web {subj} bị chặn nhầm" if subj else "Báo trang web bị chặn nhầm"
+
+    elif action == "command.create":
+        ctype = new.get("type")
+        dev_name = device_names.get(str(new.get("device_id") or "")) or "thiết bị của con"
+        if ctype == "lock":
+            action_label = "Tạm khóa máy"
+            badge_class = "tinted-rose"
+            detail = f"Gửi lệnh tạm khóa máy {dev_name}"
+        elif ctype == "unlock":
+            action_label = "Mở khóa máy"
+            badge_class = "tinted-emerald"
+            detail = f"Gửi lệnh mở khóa máy {dev_name}"
+        elif ctype == "add_time":
+            mins = new.get("minutes")
+            action_label = "Cộng thêm giờ"
+            badge_class = "tinted-indigo"
+            detail = f"Cộng thêm {mins} phút sử dụng cho máy {dev_name}" if mins else f"Cộng thêm giờ cho máy {dev_name}"
+        else:
+            action_label = "Điều khiển máy"
+            badge_class = "tinted-amber"
+            detail = f"Gửi lệnh điều khiển tới máy {dev_name}"
+
+    elif action == "device.enroll":
+        action_label = "Kết nối thiết bị"
+        badge_class = "tinted-emerald"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị mới"
+        detail = f"Đã kết nối thiết bị mới: {dev_name}"
+
+    elif action == "device.revoke":
+        action_label = "Gỡ thiết bị"
+        badge_class = "tinted-rose"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị cũ"
+        detail = f"Đã gỡ kết nối thiết bị: {dev_name}"
+
+    elif action == "policy.update":
+        action_label = "Cập nhật quy tắc"
+        badge_class = "tinted-amber"
+        detail = _summarize_policy_diff(old, new)
+
+    elif action == "report.export":
+        action_label = "Xuất báo cáo"
+        badge_class = "tinted-slate"
+        fmt = str(new.get("format") or "").upper()
+        detail = f"Đã tải báo cáo hoạt động (tệp {fmt})" if fmt else "Đã tải báo cáo hoạt động"
+
+    elif action == "data.delete_all":
+        action_label = "Xóa dữ liệu"
+        badge_class = "tinted-rose"
+        detail = "Đã xóa toàn bộ lịch sử hoạt động cũ của con"
+
+    actor_user = users_map.get(row.actor_id) if row.actor_id else None
+    if is_parent:
+        if action == "request.create":
+            if actor_user is None:
+                actor_label = f"{child_name} (trên máy tính)"
+            elif actor_user.role == Role.child_view.value:
+                actor_label = f"{child_name} (trên web)"
+            else:
+                actor_label = f"{actor_user.full_name} (xem góc con)"
+        elif actor_user is not None:
+            actor_label = actor_user.full_name or "Phụ huynh"
+        else:
+            actor_label = "Hệ thống"
+
+        raw_ip = (row.ip or "").strip()
+        if raw_ip in ("127.0.0.1", "::1", "localhost"):
+            ip_label = f"Máy nội bộ ({raw_ip})"
+        elif raw_ip and raw_ip != "unknown":
+            ip_label = raw_ip
+        else:
+            ip_label = "Không rõ"
+    else:
+        actor_label = "Em" if action == "request.create" else "Bố/Mẹ"
+        ip_label = ""
+
+    return {
+        "id": row.id,
+        "ts_str": row.ts.strftime("%d/%m/%Y %H:%M"),
+        "action": row.action,
+        "action_label": action_label,
+        "badge_class": badge_class,
+        "actor_label": actor_label,
+        "ip_label": ip_label,
+        "detail_text": detail,
+        "ip": row.ip if is_parent else "",
+        "actor_id": (row.actor_id or "system") if is_parent else "",
+        "old_value": row.old_value,
+        "new_value": row.new_value,
+    }
+
+
 def _build_audit_vm(db: Session, child_id: str, is_parent: bool) -> list[dict[str, Any]]:
     q = (
         select(AuditLog)
@@ -383,16 +601,44 @@ def _build_audit_vm(db: Session, child_id: str, is_parent: bool) -> list[dict[st
         .limit(50)
     )
     rows = db.scalars(q).all()
+    if not rows:
+        return []
+
+    child = db.get(Child, child_id)
+    child_name = child.display_name if child is not None else "Con"
+
+    device_names = {
+        d.id: d.name
+        for d in db.scalars(select(Device).where(Device.child_id == child_id)).all()
+    }
+
+    actor_ids = {r.actor_id for r in rows if r.actor_id}
+    users_map = (
+        {u.id: u for u in db.scalars(select(User).where(User.id.in_(actor_ids))).all()}
+        if actor_ids
+        else {}
+    )
+
+    req_ids = {
+        str(r.new_value.get("request_id"))
+        for r in rows
+        if isinstance(r.new_value, dict) and r.new_value.get("request_id")
+    }
+    req_map = (
+        {req.id: req for req in db.scalars(select(ChildRequest).where(ChildRequest.id.in_(req_ids))).all()}
+        if req_ids
+        else {}
+    )
+
     return [
-        {
-            "id": r.id,
-            "ts_str": r.ts.strftime("%Y-%m-%d %H:%M"),
-            "action": r.action,
-            "ip": r.ip if is_parent else "",
-            "actor_id": (r.actor_id or "system") if is_parent else "",
-            "old_value": r.old_value,
-            "new_value": r.new_value,
-        }
+        _format_audit_entry(
+            r,
+            is_parent=is_parent,
+            child_name=child_name,
+            users_map=users_map,
+            device_names=device_names,
+            req_map=req_map,
+        )
         for r in rows
     ]
 

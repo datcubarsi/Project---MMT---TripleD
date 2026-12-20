@@ -12,8 +12,8 @@
   <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-item">
     <div>
       <span class="tinted-emerald px-2.5 py-1 rounded-full text-[11px] font-bold">Báo cáo đối xứng</span>
-      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hoạt động 7 ngày & nhật ký kiểm toán của {{ c.name }}</h1>
-      <p class="text-xs text-slate-500 mt-1">Tự động xóa sau 90 ngày. {{ c.name }} xem được chính xác cùng số liệu và nhật ký này qua tài khoản child-view.</p>
+      <h1 class="text-2xl font-extrabold tracking-tight-pro text-slate-900 mt-2">Hoạt động 7 ngày &amp; nhật ký thay đổi của {{ c.name }}</h1>
+      <p class="text-xs text-slate-500 mt-1">Tự động xóa sau 90 ngày. {{ c.name }} cũng xem được chính xác cùng số liệu và nhật ký này ở tài khoản của con.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <a href="/reports/children/{{ c.id }}/export.csv?days=7" class="pro-btn pro-btn-ghost px-4 py-2 text-xs">
@@ -132,38 +132,37 @@
 
   <!-- Audit Log Table (F4, NT5) -->
   <section class="pro-card rounded-3xl p-6 reveal-item reveal-delay-2">
-    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký kiểm toán</h2>
-    <p class="text-xs text-slate-500 mb-4">Ghi nhận ai thay đổi, lúc nào, từ địa chỉ IP nào, giá trị cũ và mới. Trẻ cũng xem được bảng này.</p>
+    <h2 class="text-base font-extrabold text-slate-900 mb-1">Nhật ký hoạt động &amp; thay đổi</h2>
+    <p class="text-xs text-slate-500 mb-4">Ghi nhận ai đã thay đổi quy tắc hoặc điều khiển thiết bị, vào lúc nào. Con cũng xem được bảng này để đảm bảo minh bạch.</p>
     {% if audit_items %}
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs">
         <thead>
           <tr class="border-b border-slate-200 text-slate-500">
-            <th class="py-2 pr-3">Thời gian</th>
-            <th class="py-2 pr-3">Hành động</th>
-            <th class="py-2 pr-3">IP</th>
-            <th class="py-2 pr-3">Actor</th>
-            <th class="py-2">Chi tiết</th>
+            <th class="py-2.5 pr-3 font-semibold">Thời gian</th>
+            <th class="py-2.5 pr-3 font-semibold">Hoạt động</th>
+            <th class="py-2.5 pr-3 font-semibold">Người thực hiện</th>
+            <th class="py-2.5 pr-3 font-semibold">Nội dung chi tiết</th>
+            <th class="py-2.5 font-semibold">Nguồn kết nối</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for a in audit_items %}
-          <tr>
-            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">{{ a.ts_str }}</td>
-            <td class="py-2.5 pr-3 font-bold text-slate-900">{{ a.action }}</td>
-            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-500">{{ a.ip }}</td>
-            <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-500">{{ a.actor_id[:8] }}</td>
-            <td class="py-2.5 text-[11px] text-slate-600">
-              {% if a.old_value %}cũ: <span class="font-mono">{{ a.old_value.get('version', a.old_value) if a.old_value is mapping else a.old_value }}</span> → {% endif %}
-              {% if a.new_value %}mới: <span class="font-mono">{{ a.new_value.get('version', a.new_value) if a.new_value is mapping else a.new_value }}</span>{% endif %}
+          <tr class="hover:bg-slate-50/70 transition-colors">
+            <td class="py-3 pr-3 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">{{ a.ts_str }}</td>
+            <td class="py-3 pr-3 whitespace-nowrap">
+              <span class="{{ a.badge_class }} px-2.5 py-1 rounded-full text-[11px] font-bold inline-block">{{ a.action_label }}</span>
             </td>
+            <td class="py-3 pr-3 font-semibold text-slate-800 whitespace-nowrap">{{ a.actor_label }}</td>
+            <td class="py-3 pr-3 text-xs text-slate-700">{{ a.detail_text }}</td>
+            <td class="py-3 text-[11px] text-slate-500 whitespace-nowrap">{{ a.ip_label }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
     {% else %}
-    <p class="text-xs text-slate-500">Chưa có bản ghi kiểm toán nào cho hồ sơ này.</p>
+    <p class="text-xs text-slate-500">Chưa có hoạt động hay thay đổi nào được ghi nhận cho hồ sơ này.</p>
     {% endif %}
   </section>
 </div>
