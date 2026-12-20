@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from sqlalchemy import text
+
 import app.models  # noqa: F401  (đăng ký bảng vào metadata)
 from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, web
 from app.config import _DEV_KEY, settings
@@ -27,6 +29,10 @@ async def lifespan(_: FastAPI):
     if settings.master_key == _DEV_KEY:
         log.warning("Đang dùng OGK_MASTER_KEY mặc định (chỉ dành cho dev). Production bắt buộc đặt khóa riêng.")
     Base.metadata.create_all(engine)  # giai đoạn đầu; về sau thay bằng Alembic migration
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(children)"))}
+        if "age_group" not in cols:
+            conn.execute(text("ALTER TABLE children ADD COLUMN age_group VARCHAR(16) NOT NULL DEFAULT '9-11'"))
     task = asyncio.create_task(retention_loop())
     try:
         yield
@@ -54,7 +60,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=origins,            # không dùng "*" vì cần allow_credentials (cookie phiên)
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
     )
 

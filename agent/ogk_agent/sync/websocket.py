@@ -39,6 +39,7 @@ class WebSocketWorker:
         on_command: Callable[[dict[str, Any]], None],
         on_policy_changed: Callable[[int | None], None],
         on_revoked: Callable[[], None],
+        on_sync_requested: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
         self.cache = cache
@@ -46,6 +47,7 @@ class WebSocketWorker:
         self._on_command = on_command
         self._on_policy_changed = on_policy_changed
         self._on_revoked = on_revoked
+        self._on_sync_requested = on_sync_requested
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -181,6 +183,11 @@ class WebSocketWorker:
         mtype = msg.get("type")
         if mtype == "pong":
             self.cache.touch_online()
+            return
+
+        if mtype == "sync_now":
+            if self._on_sync_requested:
+                self._on_sync_requested()
             return
 
         if mtype == "policy_changed":

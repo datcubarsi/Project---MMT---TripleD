@@ -17,7 +17,7 @@ from app.security.devices_auth import get_current_device
 from app.security.ownership import device_for_parent
 from app.services.audit import write_audit
 from app.services.policy_service import get_or_create_policy
-from app.services.ws_manager import push_from_sync
+from app.services.ws_manager import manager, push_from_sync
 
 router = APIRouter(tags=["commands"])
 
@@ -79,6 +79,7 @@ def heartbeat(body: HeartbeatIn, device: Device = Depends(get_current_device), d
         if c.delivered_at is None:
             c.status, c.delivered_at = "delivered", now
     db.commit()
+    manager.notify_heartbeat(device.id)
     return {
         "server_time": now.isoformat() + "Z",
         "clock_skew_sec": skew,

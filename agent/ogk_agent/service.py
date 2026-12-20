@@ -221,6 +221,7 @@ class AgentRuntime:
             on_command=self.handle_command,
             on_policy_changed=lambda _ver: self.heartbeat.sync_policy(force=False),
             on_revoked=self.handle_revoked,
+            on_sync_requested=self.heartbeat.trigger_now,
         )
 
         # 8. Local IPC cho Tray UI
