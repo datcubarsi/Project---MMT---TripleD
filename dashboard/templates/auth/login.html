@@ -13,29 +13,24 @@
             <svg viewBox="0 0 32 32" class="w-5 h-5" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="12.5" cy="16" r="6.2" stroke="#818cf8" stroke-width="2.4"/><circle cx="19.5" cy="16" r="6.2" stroke="#34d399" stroke-width="2.4"/><circle cx="16" cy="16" r="1.8" fill="#ffffff"/></svg>
           </div>
           <div>
-            <h1 class="text-lg font-extrabold tracking-tight-pro leading-none">OpenGuard Kids</h1>
-            <p class="text-xs text-slate-400 mt-0.5">Công cụ đồng hành, không theo dõi lén</p>
+            <h1 class="text-lg font-extrabold tracking-tight-pro leading-none">OpenPact</h1>
           </div>
         </div>
 
         <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight-pro mt-8 leading-snug">
-          Đồng hành cùng con bằng
+          Đồng hành cùng con
           <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-sky-300 to-emerald-300">
-            sự minh bạch & đồng thuận
+            Minh bạch & Đồng thuận
           </span>
         </h2>
-        <p class="text-sm text-slate-400 mt-3 leading-relaxed">
-          Quản lý 1 phụ huynh : n trẻ : m thiết bị Windows. Không chụp màn hình, không keylogger, không giải mã HTTPS.
-        </p>
-
         <div class="mt-7 space-y-3">
           <div class="flex items-start gap-3 p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
             <div class="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center shrink-0">
               <i data-lucide="shield-check" class="w-4 h-4"></i>
             </div>
             <div>
-              <p class="text-xs font-bold text-white">Minh bạch hai chiều (NT1–NT5)</p>
-              <p class="text-xs text-slate-400 mt-0.5">Trẻ có tài khoản <span class="font-mono">child-view</span> xem cùng bộ báo cáo và nhật ký thay đổi luật của phụ huynh.</p>
+              <p class="text-xs font-bold text-white">Quản lý minh bạch, không theo dõi lén</p>
+              <p class="text-xs text-slate-400 mt-0.5">Con cũng xem được báo cáo sử dụng và lịch sử thay đổi quy tắc giống như phụ huynh, để cả nhà dễ trao đổi và đồng thuận.</p>
             </div>
           </div>
           <div class="flex items-start gap-3 p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
@@ -43,8 +38,8 @@
               <i data-lucide="lock" class="w-4 h-4"></i>
             </div>
             <div>
-              <p class="text-xs font-bold text-white">Bảo mật chuẩn F5</p>
-              <p class="text-xs text-slate-400 mt-0.5">Argon2id (tối thiểu 10 ký tự), phiên HttpOnly/CSRF, AES-GCM và chữ ký Policy HMAC-SHA256.</p>
+              <p class="text-xs font-bold text-white">Bắt đầu chỉ trong 2 phút</p>
+              <p class="text-xs text-slate-400 mt-0.5">Đăng nhập → Tạo mã kết nối trên máy tính của con → Thiết lập giờ học, giờ nghỉ và danh sách web an toàn.</p>
             </div>
           </div>
         </div>
@@ -53,7 +48,7 @@
       <div class="mt-8 pt-5 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
         <span class="inline-flex items-center gap-1.5">
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          DNS Proxy 127.0.0.1:53 · HMAC Policy
+          Hệ thống bảo vệ sẵn sàng
         </span>
         <span class="font-mono text-slate-500">HCMUS</span>
       </div>
@@ -74,7 +69,6 @@
               Đăng ký phụ huynh
             </button>
           </div>
-          <span class="tinted-indigo px-3 py-1 rounded-full text-xs font-semibold">Argon2id · CSRF</span>
         </div>
 
         <!-- LOGIN PANEL -->
@@ -91,13 +85,13 @@
                 class="w-full px-4 py-3 rounded-2xl bg-white/90 border border-slate-200 text-sm font-medium focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all" />
             </div>
             <div id="login-totp-wrap" class="hidden">
-              <label class="block text-xs font-bold text-indigo-700 mb-1.5">Mã xác thực 2 bước TOTP (6 chữ số — F5)</label>
+              <label class="block text-xs font-bold text-indigo-700 mb-1.5">Mã xác thực 2 bước TOTP (6 số)</label>
               <input type="text" name="totp_code" id="login-totp-input" inputmode="numeric" maxlength="12" placeholder="VD: 123456"
                 class="w-full px-4 py-3 rounded-2xl bg-indigo-50/70 border border-indigo-300 text-sm font-mono font-bold tracking-widest focus:outline-none focus:ring-4 focus:ring-indigo-500/20" />
             </div>
             <label class="inline-flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
               <input type="checkbox" onchange="document.getElementById('login-totp-wrap').classList.toggle('hidden', !this.checked)" class="rounded border-slate-300 text-indigo-600" />
-              Tài khoản đã bật 2FA (TOTP)
+              Tài khoản đã bật xác thực 2 lớp
             </label>
             <button type="submit" class="pro-btn pro-btn-primary w-full py-3.5 text-sm mt-2">
               <i data-lucide="log-in" class="w-4 h-4"></i>
@@ -123,7 +117,7 @@
             </div>
 
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1.5">Mật khẩu (tối thiểu {{ min_password_length }} ký tự, F5)</label>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Mật khẩu (tối thiểu {{ min_password_length }} ký tự)</label>
               <input type="password" id="reg-password" name="password" minlength="{{ min_password_length }}" required placeholder="Nhập tối thiểu {{ min_password_length }} ký tự"
                 class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
               <div class="flex items-center gap-1.5 mt-2">
@@ -132,12 +126,12 @@
                 <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
                 <div data-pwd-bar class="h-1.5 flex-1 rounded-full bg-slate-200"></div>
               </div>
-              <p id="pwd-strength-text" class="text-[11px] text-slate-500 mt-1">Nhập tối thiểu {{ min_password_length }} ký tự (chuẩn F5)</p>
+              <p id="pwd-strength-text" class="text-[11px] text-slate-500 mt-1">Nhập tối thiểu {{ min_password_length }} ký tự</p>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-slate-200/70">
               <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">Biệt danh con đầu tiên (tuỳ chọn)</label>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">Biệt danh của con (tuỳ chọn)</label>
                 <input type="text" name="child_name" placeholder="VD: Bé An"
                   class="w-full px-3.5 py-2.5 rounded-xl bg-white/90 border border-slate-200 text-sm focus:outline-none focus:ring-4 focus:ring-indigo-500/15" />
               </div>
@@ -162,15 +156,15 @@
 
       <!-- Seeded Demo Credentials Quick Login (via real /auth/login) -->
       <div class="mt-7 pt-5 border-t border-slate-200/70">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">Tài khoản Demo (sau khi chạy seed_demo.py)</p>
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">Tài khoản Demo</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <button type="button" onclick="quickDemoLogin('parent@openpact.app', 'OpenPact@2026-Demo')" class="pro-btn pro-btn-ghost py-2.5 px-3 text-xs justify-start">
             <span class="w-2 h-2 rounded-full bg-indigo-500 shrink-0"></span>
-            <span class="truncate">Phụ huynh · <span class="font-mono">parent@openpact.app</span></span>
+            <span class="truncate">Phụ huynh: <span class="font-mono">parent@openpact.app</span></span>
           </button>
           <button type="button" onclick="quickDemoLogin('khoi@openpact.app', 'KhoiView@2026-Demo')" class="pro-btn pro-btn-ghost py-2.5 px-3 text-xs justify-start">
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-            <span class="truncate">Child-View · <span class="font-mono">khoi@openpact.app</span></span>
+            <span class="truncate">Child-View: <span class="font-mono">khoi@openpact.app</span></span>
           </button>
         </div>
       </div>
