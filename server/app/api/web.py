@@ -349,7 +349,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
     )
 
     age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
-    daily_limit_min = pol_vm.weekend_limit_min if utcnow().weekday() >= 5 else pol_vm.weekday_limit_min
+    base_daily_limit_min = pol_vm.weekend_limit_min if utcnow().weekday() >= 5 else pol_vm.weekday_limit_min
+    daily_limit_min = base_daily_limit_min + bonus_min
 
     return {
         "id": child.id,
