@@ -1,8 +1,11 @@
-"""Giám sát tiến trình Windows và chặn/mở ứng dụng theo `app_mode` (`blocklist` / `allowlist`).
+"""Giám sát tiến trình Windows và chặn/mở ứng dụng theo `app_mode` (`blocklist` / `allowlist`) và ngân sách nhóm.
 
-Tính năng:
+Tính năng (F1 & F2):
 - Quét tiến trình đang chạy qua `psutil`, đối chiếu theo tên ứng dụng VÀ mã băm SHA-256 của tệp thực thi
   (có đệm kết quả băm theo `(path, mtime_ns, size)` để tránh tốn CPU, đồng thời nhận diện ngay cả khi trẻ đổi tên `.exe`).
+- Hỗ trợ phân loại nhóm ứng dụng (`category`) và hành động riêng (`allow` / `limit` / `block`),
+  báo hoạt động theo nhóm về `QuotaEnforcer` để đếm ngân sách độc lập (VD: học tập không giới hạn, trò chơi 45 phút)
+  và tự chặn tiến trình thuộc nhóm đã hết ngân sách (`budget_exceeded:<category>`).
 - Luôn bảo vệ danh sách tiến trình cốt lõi của Windows và chính tiến trình OGK Agent để không bao giờ gây treo máy.
 - Ghi nhận chính xác vòng đời `app_start` và `app_stop` (kèm `duration_sec`) phục vụ báo cáo `top_apps` bên server.
 - Kết thúc tiến trình vi phạm và ghi nhận `blocked_app`.
@@ -16,7 +19,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import psutil
 
@@ -58,6 +61,44 @@ PROTECTED_SYSTEM_APPS: frozenset[str] = frozenset(
     }
 )
 
+# Nhận diện nhóm mặc định cho các ứng dụng phổ biến (luôn ưu tiên category phụ huynh cấu hình trong AppRule)
+DEFAULT_APP_CATEGORIES: dict[str, str] = {
+    # Trò chơi (games)
+    "roblox": "games",
+    "robloxplayerbeta": "games",
+    "steam": "games",
+    "minecraft": "games",
+    "javaw": "games",
+    "epicgameslauncher": "games",
+    "leagueclient": "games",
+    "valorant": "games",
+    "genshinimpact": "games",
+    "garena": "games",
+    "dota2": "games",
+    "cs2": "games",
+    # Học tập (education — mặc định không giới hạn)
+    "winword": "education",
+    "excel": "education",
+    "powerpnt": "education",
+    "onenote": "education",
+    "code": "education",
+    "scratch": "education",
+    "geogebra": "education",
+    "anki": "education",
+    "olm_app": "education",
+    "zoom": "education",
+    "teams": "education",
+    # Mạng xã hội (social_media)
+    "discord": "social_media",
+    "telegram": "social_media",
+    "messenger": "social_media",
+    "zalo": "social_media",
+    # Giải trí (entertainment)
+    "spotify": "entertainment",
+    "vlc": "entertainment",
+    "netflix": "entertainment",
+}
+
 
 def _norm_app_name(name: str) -> str:
     n = (name or "").strip().lower()
@@ -69,6 +110,8 @@ class AppRuleItem:
     name: str
     norm_name: str
     sha256: str | None
+    category: str | None = None
+    action: str | None = None  # "allow" | "limit" | "block" | None (kế thừa theo app_mode)
 
 
 @dataclass
@@ -79,7 +122,7 @@ class _TrackedProcess:
 
 
 class AppController:
-    """Theo dõi, ghi nhận thời lượng và chặn tiến trình vi phạm chính sách ứng dụng."""
+    """Theo dõi, ghi nhận thời lượng, đếm ngân sách nhóm ứng dụng và chặn tiến trình vi phạm."""
 
     def __init__(
         self,
@@ -88,18 +131,21 @@ class AppController:
         enforce_kill: bool = True,
         on_event: Callable[[str, str, int], None] | None = None,
         on_blocked: Callable[[str, str], None] | None = None,
+        on_category_activity: Callable[[str], None] | None = None,
     ) -> None:
         self.scan_interval_sec = max(0.5, float(scan_interval_sec))
         self.enforce_kill = enforce_kill
         self._on_event = on_event
         self._on_blocked = on_blocked
+        self._on_category_activity = on_category_activity
 
         self._lock = threading.RLock()
         self._paused: bool = False
         self._mode: str = "blocklist"
         self._rules: list[AppRuleItem] = []
-        self._rule_names: set[str] = set()
-        self._rule_hashes: set[str] = set()
+        self._rule_by_name: dict[str, AppRuleItem] = {}
+        self._rule_by_hash: dict[str, AppRuleItem] = {}
+        self._exhausted_categories: set[str] = set()
 
         # Cache SHA-256: path -> (mtime_ns, size, sha256_hex)
         self._hash_cache: dict[str, tuple[int, int, str]] = {}
@@ -120,8 +166,8 @@ class AppController:
             mode = "blocklist"
 
         parsed: list[AppRuleItem] = []
-        names: set[str] = set()
-        hashes: set[str] = set()
+        by_name: dict[str, AppRuleItem] = {}
+        by_hash: dict[str, AppRuleItem] = {}
         for item in policy_data.get("apps") or []:
             if not isinstance(item, dict):
                 continue
@@ -131,16 +177,34 @@ class AppController:
             norm = _norm_app_name(raw_name)
             sha = item.get("sha256")
             sha_clean = str(sha).strip().lower() if sha else None
-            parsed.append(AppRuleItem(name=raw_name, norm_name=norm, sha256=sha_clean))
-            names.add(norm)
+            raw_cat = item.get("category")
+            cat_clean = str(raw_cat).strip() if raw_cat else None
+            raw_act = item.get("action")
+            act_clean = str(raw_act).strip().lower() if raw_act else None
+            if act_clean not in ("allow", "limit", "block"):
+                act_clean = None
+            rule = AppRuleItem(
+                name=raw_name,
+                norm_name=norm,
+                sha256=sha_clean,
+                category=cat_clean,
+                action=act_clean,
+            )
+            parsed.append(rule)
+            by_name[norm] = rule
             if sha_clean:
-                hashes.add(sha_clean)
+                by_hash[sha_clean] = rule
 
         with self._lock:
             self._mode = mode
             self._rules = parsed
-            self._rule_names = names
-            self._rule_hashes = hashes
+            self._rule_by_name = by_name
+            self._rule_by_hash = by_hash
+
+    def set_exhausted_categories(self, categories: Iterable[str]) -> None:
+        """Cập nhật danh sách nhóm ứng dụng đã hết ngân sách thời gian trong ngày."""
+        with self._lock:
+            self._exhausted_categories = {str(c).strip() for c in categories if str(c).strip()}
 
     def compute_file_sha256(self, exe_path: str | None) -> str | None:
         """Tính SHA-256 tệp thực thi có cache theo mtime và kích thước tệp."""
@@ -186,32 +250,64 @@ class AppController:
                 return True
         return False
 
+    def _match_rule(self, name: str, exe_path: str | None) -> tuple[AppRuleItem | None, bool]:
+        """Tìm quy tắc khớp theo tên hoặc SHA-256. Trả về `(rule, matched_by_hash)`."""
+        norm = _norm_app_name(name)
+        with self._lock:
+            rule = self._rule_by_name.get(norm)
+            if rule is not None:
+                return rule, False
+            rule_by_hash = dict(self._rule_by_hash)
+
+        if rule_by_hash and exe_path:
+            digest = self.compute_file_sha256(exe_path)
+            if digest and digest in rule_by_hash:
+                return rule_by_hash[digest], True
+        return None, False
+
+    def categorize_app(self, name: str, exe_path: str | None = None) -> str:
+        """Xác định nhóm ứng dụng (ưu tiên category cấu hình trong AppRule, fallback bảng mặc định)."""
+        rule, _ = self._match_rule(name, exe_path)
+        if rule is not None and rule.category:
+            return rule.category
+        return DEFAULT_APP_CATEGORIES.get(_norm_app_name(name), "uncategorized")
+
     def is_blocked(self, name: str, exe_path: str | None) -> tuple[bool, str]:
         """Kiểm tra ứng dụng có bị chặn hay không; trả về `(blocked, reason)`."""
-        norm = _norm_app_name(name)
+        rule, matched_hash = self._match_rule(name, exe_path)
         with self._lock:
             if self._paused:
                 return False, "parent_paused"
             mode = self._mode
-            rule_names = set(self._rule_names)
-            rule_hashes = set(self._rule_hashes)
+            exhausted = set(self._exhausted_categories)
 
-        matched_name = norm in rule_names
-        matched_hash = False
-        if not matched_name and rule_hashes and exe_path:
-            digest = self.compute_file_sha256(exe_path)
-            matched_hash = bool(digest and digest in rule_hashes)
+        cat = (rule.category if (rule and rule.category) else DEFAULT_APP_CATEGORIES.get(_norm_app_name(name), "uncategorized"))
 
-        matched = matched_name or matched_hash
+        if rule is not None and rule.action is not None:
+            if rule.action == "block":
+                return True, ("blocked_app_sha256" if matched_hash else "blocked_app_name")
+            if rule.action == "allow":
+                return False, "allow_rule"
+            if rule.action == "limit":
+                if cat in exhausted:
+                    return True, f"budget_exceeded:{cat}"
+                return False, "limit_active"
+
+        # Tương thích ngược khi rule chưa khai báo `action` riêng -> áp dụng `app_mode`
+        matched = rule is not None
         if mode == "blocklist":
             if matched_hash:
                 return True, "blocked_app_sha256"
-            if matched_name:
+            if matched:
                 return True, "blocked_app_name"
+            if cat in exhausted:
+                return True, f"budget_exceeded:{cat}"
             return False, "allowed"
 
-        # Chế độ allowlist: chỉ cho phép ứng dụng khớp danh sách
+        # Chế độ allowlist: chỉ cho phép ứng dụng khớp danh sách (và chưa hết ngân sách nhóm)
         if matched:
+            if cat in exhausted:
+                return True, f"budget_exceeded:{cat}"
             return False, "allowlist_match"
         return True, "not_in_allowlist"
 
@@ -220,6 +316,7 @@ class AppController:
         now = time.monotonic()
         seen_pids: set[int] = set()
         blocked_now: list[str] = []
+        active_categories: set[str] = set()
 
         for proc in psutil.process_iter(["pid", "name", "exe"]):
             try:
@@ -246,9 +343,20 @@ class AppController:
                 continue
 
             seen_pids.add(pid)
+            cat = self.categorize_app(name, exe)
+            if cat and cat != "uncategorized":
+                active_categories.add(cat)
             if pid not in self._tracked:
                 self._tracked[pid] = _TrackedProcess(pid=pid, name=name, started_at=now)
                 self._emit_event("app_start", name, 0)
+
+        # Báo các nhóm ứng dụng đang chạy về QuotaEnforcer để đếm ngân sách độc lập
+        if self._on_category_activity:
+            for cat in active_categories:
+                try:
+                    self._on_category_activity(cat)
+                except Exception as exc:
+                    log.debug("Lỗi callback on_category_activity(%s): %s", cat, exc)
 
         # Kiểm tra các tiến trình đã tắt -> ghi nhận app_stop kèm duration_sec
         exited = [pid for pid in list(self._tracked.keys()) if pid not in seen_pids]

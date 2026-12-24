@@ -307,3 +307,98 @@ def test_dns_proxy_parent_pause_and_verify_reapply_dns(monkeypatch):
         assert any("127.0.0.1" in c for c in ps_cmds)
         assert any("::1" in c for c in ps_cmds)
         assert "Clear-DnsClientCache" in ps_cmds
+
+
+def test_dns_bypass_guard_blocks_8888_firewall_and_watchdog_recovery(monkeypatch):
+    """Nghiệm thu F2 (NÊN CÓ): đổi DNS sang 8.8.8.8 -> Firewall chặn cổng 53/853/DoH & Watchdog tự ép lại 127.0.0.1."""
+    from ogk_agent.dns_proxy import dns_guard as guard_mod
+    from ogk_agent.dns_proxy.dns_guard import BrowserDoHPolicyHelper, DNSBypassGuard
+
+    monkeypatch.setattr(guard_mod.os, "name", "nt")
+    ps_calls: list[str] = []
+    tamper_events: list[tuple[str, list[str]]] = []
+
+    guard = DNSBypassGuard(
+        proxy_ip="127.0.0.1",
+        proxy_ipv6="::1",
+        include_ipv6=True,
+        agent_executable=r"C:\Python\python.exe",
+        on_dns_tamper=lambda name, rogues: tamper_events.append((name, rogues)),
+    )
+
+    def fake_ps(script: str) -> str:
+        ps_calls.append(script)
+        if "ConvertTo-Json" in script:
+            return '[{"ifIndex": 7, "Name": "Wi-Fi", "V4": ["8.8.8.8"], "V6": ["::1"]}]'
+        return ""
+
+    monkeypatch.setattr(guard, "_run_ps", fake_ps)
+
+    # 1. Firewall rules: cho phép riêng OGK Agent, chặn outbound UDP/TCP 53, DoT 853 và DoH bootstrap IPs 443
+    assert guard.apply_firewall_rules() is True
+    assert any("Allow-Agent-UDP53" in c and "python.exe" in c for c in ps_calls)
+    assert any("Block-Outbound-UDP53" in c and "-RemotePort 53" in c for c in ps_calls)
+    assert any("Block-Outbound-DoT853" in c and "-RemotePort 853" in c for c in ps_calls)
+    assert any("Block-Outbound-DoH-TCP443" in c and "'8.8.8.8'" in c and "'1.1.1.1'" in c for c in ps_calls)
+
+    # 2. Watchdog phát hiện trẻ đổi DNS sang 8.8.8.8 -> lập tức ép về 127.0.0.1 + Clear-DnsClientCache + báo tamper
+    ps_calls.clear()
+    detected = guard.enforce_dns_once()
+    assert detected == [("Wi-Fi", ["8.8.8.8"])]
+    assert tamper_events == [("Wi-Fi", ["8.8.8.8"])]
+    assert any("Set-DnsClientServerAddress -InterfaceIndex 7 -ServerAddresses ('127.0.0.1')" in c for c in ps_calls)
+    assert "Clear-DnsClientCache" in ps_calls
+
+    # 3. Gỡ sạch firewall rules khi dừng Agent
+    ps_calls.clear()
+    guard.remove_firewall_rules()
+    assert any("Remove-NetFirewallRule" in c for c in ps_calls)
+
+    # 4. Khuyến nghị & áp dụng chính sách trình duyệt tắt DoH (Chrome / Edge / Firefox)
+    recs = BrowserDoHPolicyHelper.get_recommendations()
+    assert recs["chrome"]["values"]["DnsOverHttpsMode"] == "off"
+    assert recs["edge"]["values"]["DnsOverHttpsMode"] == "off"
+    assert recs["firefox"]["canary_domain"] == "use-application-dns.net"
+
+    reg_calls: list[str] = []
+    assert BrowserDoHPolicyHelper.apply_windows_policies(runner=lambda s: (reg_calls.append(s), "")[1]) is True
+    assert any("Policies\\Google\\Chrome" in c and "DnsOverHttpsMode" in c for c in reg_calls)
+
+
+def test_local_http_proxy_filters_url_paths_and_https_connect():
+    """Nghiệm thu F2 (CÓ THÌ TỐT): LocalHTTPProxy lọc đường dẫn HTTP (trả trang HTML giải thích) và HTTPS CONNECT."""
+    import socket
+    from ogk_agent.dns_proxy.http_proxy import LocalHTTPProxy
+    from tests.conftest import find_free_port
+
+    bl = BlocklistManager(categories_csv=DATA_DIR / "categories.csv", block_doh=True)
+    bl.update_policy({"blocked_categories": ["social_media"], "blocked_domains": [], "allowed_domains": []})
+
+    blocked_hits: list[tuple[str, str]] = []
+    proxy = LocalHTTPProxy(
+        bl,
+        host="127.0.0.1",
+        port=find_free_port(),
+        blocked_url_paths=("example.com/games", "/shorts"),
+        on_blocked=lambda h, dec: blocked_hits.append((h, dec.reason)),
+    )
+    assert proxy.evaluate_url("example.com", "/study/math").action == "allow"
+    assert proxy.evaluate_url("example.com", "/games/mario").action == "block"
+    assert proxy.evaluate_url("tongdai111.vn", "/shorts").action == "allow"  # NT6 luôn miễn chặn
+
+    assert proxy.start() is True
+    try:
+        # 1. HTTP path bị chặn -> 403 Forbidden kèm trang HTML giải thích OpenPact
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=3.0) as s:
+            s.sendall(b"GET http://example.com/games/play HTTP/1.1\r\nHost: example.com\r\n\r\n")
+            resp = s.recv(4096).decode("utf-8", errors="replace")
+        assert "403 Forbidden" in resp and "OpenPact" in resp
+
+        # 2. HTTPS CONNECT tới miền social_media (tiktok.com) -> 403 Forbidden không cần giải mã TLS
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=3.0) as s:
+            s.sendall(b"CONNECT tiktok.com:443 HTTP/1.1\r\nHost: tiktok.com:443\r\n\r\n")
+            resp_tls = s.recv(4096).decode("utf-8", errors="replace")
+        assert "403 Forbidden" in resp_tls and "category:social_media" in resp_tls
+        assert any(h == "tiktok.com" for h, _ in blocked_hits)
+    finally:
+        proxy.stop()

@@ -17,7 +17,7 @@ from app.security.devices_auth import get_current_device
 router = APIRouter(prefix="/events", tags=["events"])
 
 EventType = Literal["app_start", "app_stop", "domain_query", "blocked_app", "blocked_domain",
-                    "quota_warning", "locked", "unlock_request", "override_granted"]
+                    "quota_warning", "locked", "unlock_request", "override_granted", "clock_tamper"]
 
 # Chỉ chữ, số, '.', '_', '-', khoảng trắng: loại mọi ký tự làm nên URL đầy đủ (/ ? # : @ =)
 _SUBJECT = r"^[A-Za-z0-9._ \-]{1,253}$"

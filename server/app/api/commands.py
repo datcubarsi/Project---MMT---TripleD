@@ -1,4 +1,5 @@
 """Nhịp tim 60 giây, lệnh khẩn (khóa/mở khóa/cộng giờ) qua WebSocket kèm hàng đợi dự phòng."""
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -12,6 +13,7 @@ from app.db import get_db, utcnow
 from app.models.child import Child
 from app.models.command import Command
 from app.models.device import Device
+from app.models.event import Event
 from app.models.user import User
 from app.security.deps import client_ip, require_csrf, require_role
 from app.security.devices_auth import get_current_device
@@ -56,20 +58,59 @@ def create_and_push(db: Session, device: Device, ctype: str, payload: dict, acto
 
 
 @router.post("/heartbeat")
-def heartbeat(body: HeartbeatIn, device: Device = Depends(get_current_device), db: Session = Depends(get_db)):
+def heartbeat(
+    body: HeartbeatIn,
+    request: Request,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+):
     now = utcnow()
+    prev_skew = device.clock_skew_sec
     device.last_seen_at = now
     device.last_policy_version = body.policy_version
     device.used_today_sec = body.used_today_sec
     device.locked = body.locked
     device.agent_version = body.agent_version
+    pol = get_or_create_policy(db, device.child_id)
+
     skew = None
     if body.agent_time is not None:
         at = body.agent_time.astimezone(timezone.utc).replace(tzinfo=None) if body.agent_time.tzinfo else body.agent_time
         skew = int((at - now).total_seconds())  # dương = đồng hồ máy trẻ chạy nhanh hơn server
         device.clock_skew_sec = skew
+        # F1 / M6: phát hiện chỉnh đồng hồ hệ thống (lệch >= 5 phút hoặc thay đổi đột ngột >= 2 phút)
+        if abs(skew) >= 300 and (
+            prev_skew is None or abs(prev_skew) < 300 or abs(skew - prev_skew) >= 120
+        ):
+            direction = "rollback" if skew < 0 else "forward"
+            abs_sec = abs(skew)
+            write_audit(
+                db,
+                action="device.clock_tamper",
+                ip=client_ip(request),
+                actor_id=None,
+                target=f"child:{device.child_id}",
+                old={"clock_skew_sec": prev_skew} if prev_skew is not None else None,
+                new={
+                    "device_id": device.id,
+                    "device_name": device.name,
+                    "clock_skew_sec": skew,
+                    "direction": direction,
+                },
+            )
+            db.add(
+                Event(
+                    event_id=f"clk-{uuid.uuid4().hex}",
+                    ts=now,
+                    device_id=device.id,
+                    child_id=device.child_id,
+                    type="clock_tamper",
+                    subject=f"clock_{direction}_{abs_sec}s",
+                    duration_sec=min(86400, abs_sec),
+                    policy_id=f"v{pol.version}",
+                )
+            )
 
-    pol = get_or_create_policy(db, device.child_id)
     child = db.get(Child, device.child_id)
     purge_before = child.data_purged_at.isoformat() + "Z" if (child and child.data_purged_at) else None
     cmds = db.scalars(

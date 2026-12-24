@@ -34,6 +34,7 @@ class HeartbeatWorker:
         on_revoked: Callable[[], None] | None = None,
         on_purge_cache: Callable[[str | None], None] | None = None,
         on_beat: Callable[[], None] | None = None,
+        on_server_time: Callable[[datetime], None] | None = None,
         interval_sec: int = 60,
     ) -> None:
         self.cache = cache
@@ -44,6 +45,7 @@ class HeartbeatWorker:
         self._on_revoked = on_revoked
         self._on_purge_cache = on_purge_cache
         self._on_beat = on_beat
+        self._on_server_time = on_server_time
         self.interval_sec = max(5, int(interval_sec))
 
         self._stop = threading.Event()
@@ -104,8 +106,17 @@ class HeartbeatWorker:
             return None
 
         self.online = True
-        self.cache.touch_online(resp.get("server_time"))
-        if resp.get("clock_skew_sec") is not None:
+        server_time_raw = resp.get("server_time")
+        self.cache.touch_online(server_time_raw)
+        if server_time_raw and self._on_server_time:
+            try:
+                srv_dt = datetime.fromisoformat(str(server_time_raw).rstrip("Z")).replace(tzinfo=timezone.utc)
+                self._on_server_time(srv_dt)
+            except Exception as exc:
+                log.debug("Không phân tích được server_time=%r: %s", server_time_raw, exc)
+                if resp.get("clock_skew_sec") is not None:
+                    self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
+        elif resp.get("clock_skew_sec") is not None:
             self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
 
         # Đồng bộ yêu cầu xóa dữ liệu trẻ nếu có khi agent từng offline

@@ -39,6 +39,7 @@ _DUCKDUCKGO_HOSTS = (
 )
 
 _YOUTUBE_HOSTS = (
+    "youtube.com",
     "www.youtube.com",
     "m.youtube.com",
     "youtubei.googleapis.com",
@@ -120,7 +121,7 @@ class SafeSearchEnforcer:
             except Exception as exc:
                 log.debug("Không phân giải được SafeSearch target %s qua %s: %s", target, server, exc)
 
-        # Fallback VIP chính thức nếu upstream tạm không phản hồi (chỉ với bản ghi A)
+        # Fallback VIP chính thức nếu upstream tạm không phản hồi (hỗ trợ cả IPv4 A và IPv6 AAAA)
         if not ips and rdtype == dns.rdatatype.A:
             fallback_vips = {
                 "forcesafesearch.google.com": ["216.239.38.120"],
@@ -129,6 +130,13 @@ class SafeSearchEnforcer:
                 "strict.bing.com": ["204.79.197.220"],
             }
             ips = list(fallback_vips.get(target, []))
+        elif not ips and rdtype == dns.rdatatype.AAAA:
+            fallback_vips6 = {
+                "forcesafesearch.google.com": ["2001:4860:4802:32::78"],
+                "restrict.youtube.com": ["2001:4860:4802:32::78"],
+                "restrictmoderate.youtube.com": ["2001:4860:4802:32::77"],
+            }
+            ips = list(fallback_vips6.get(target, []))
 
         if ips:
             with self._lock:

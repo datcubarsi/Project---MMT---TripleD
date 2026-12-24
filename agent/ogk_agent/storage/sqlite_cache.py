@@ -33,6 +33,7 @@ class QuotaSnapshot:
     lock_reason: str = ""
     manual_lock: bool = False
     warned_levels: list[int] = field(default_factory=list)
+    grace_used_sec: int = 0
 
 
 class SQLiteCache:
@@ -81,7 +82,8 @@ class SQLiteCache:
                     locked INTEGER NOT NULL DEFAULT 0,
                     lock_reason TEXT NOT NULL DEFAULT '',
                     manual_lock INTEGER NOT NULL DEFAULT 0,
-                    warned_levels_json TEXT NOT NULL DEFAULT '[]'
+                    warned_levels_json TEXT NOT NULL DEFAULT '[]',
+                    grace_used_sec INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS processed_commands (
@@ -108,6 +110,10 @@ class SQLiteCache:
                 );
                 """
             )
+            # Migration an toàn cho DB cục bộ cũ chưa có cột grace_used_sec
+            cols = {r["name"] for r in cur.execute("PRAGMA table_info(quota_state)").fetchall()}
+            if "grace_used_sec" not in cols:
+                cur.execute("ALTER TABLE quota_state ADD COLUMN grace_used_sec INTEGER NOT NULL DEFAULT 0")
             self._conn.commit()
 
     def close(self) -> None:
@@ -151,6 +157,27 @@ class SQLiteCache:
 
     def touch_online(self, server_time_iso: str | None = None) -> None:
         self.set_meta("last_online_at", server_time_iso or _utcnow_iso())
+
+    def get_trusted_utc(self) -> datetime | None:
+        raw = self.get_meta("last_trusted_utc")
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw.rstrip("Z")).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    def set_trusted_utc(self, dt: datetime) -> None:
+        utc_dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        self.set_meta("last_trusted_utc", utc_dt.replace(tzinfo=None).isoformat() + "Z")
+
+    def get_max_seen_date(self) -> str | None:
+        return self.get_meta("max_seen_date")
+
+    def set_max_seen_date(self, day_str: str) -> None:
+        cur = self.get_max_seen_date()
+        if cur is None or day_str > cur:
+            self.set_meta("max_seen_date", day_str)
 
     # ---------- Policy Cache ----------
 
@@ -201,7 +228,7 @@ class SQLiteCache:
             row = self._conn.execute(
                 """
                 SELECT date, used_today_sec, extra_time_sec, category_used_json,
-                       locked, lock_reason, manual_lock, warned_levels_json
+                       locked, lock_reason, manual_lock, warned_levels_json, grace_used_sec
                 FROM quota_state WHERE date = ?
                 """,
                 (day_str,),
@@ -217,6 +244,7 @@ class SQLiteCache:
                 lock_reason=row["lock_reason"] or "",
                 manual_lock=bool(row["manual_lock"]),
                 warned_levels=[int(x) for x in json.loads(row["warned_levels_json"])],
+                grace_used_sec=int(row["grace_used_sec"] or 0),
             )
 
     def save_quota(self, snap: QuotaSnapshot) -> None:
@@ -225,9 +253,9 @@ class SQLiteCache:
                 """
                 INSERT INTO quota_state(
                     date, used_today_sec, extra_time_sec, category_used_json,
-                    locked, lock_reason, manual_lock, warned_levels_json
+                    locked, lock_reason, manual_lock, warned_levels_json, grace_used_sec
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(date) DO UPDATE SET
                     used_today_sec = excluded.used_today_sec,
                     extra_time_sec = excluded.extra_time_sec,
@@ -235,7 +263,8 @@ class SQLiteCache:
                     locked = excluded.locked,
                     lock_reason = excluded.lock_reason,
                     manual_lock = excluded.manual_lock,
-                    warned_levels_json = excluded.warned_levels_json
+                    warned_levels_json = excluded.warned_levels_json,
+                    grace_used_sec = excluded.grace_used_sec
                 """,
                 (
                     snap.date,
@@ -246,6 +275,7 @@ class SQLiteCache:
                     snap.lock_reason,
                     1 if snap.manual_lock else 0,
                     json.dumps(sorted(set(snap.warned_levels))),
+                    max(0, int(snap.grace_used_sec)),
                 ),
             )
             self._conn.commit()

@@ -31,6 +31,7 @@ VALID_EVENT_TYPES = frozenset(
         "locked",
         "unlock_request",
         "override_granted",
+        "clock_tamper",
     }
 )
 

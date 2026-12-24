@@ -16,7 +16,7 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 CHILD_VISIBLE_ACTIONS = (
     "policy.update", "policy.pause", "child.update", "command.create", "request.create", "request.decided",
     "task.create", "task.complete", "task.decided", "task.delete",
-    "device.enroll", "device.revoke", "device.uninstall", "device.uninstall_failed", "data.delete_all", "report.export",
+    "device.enroll", "device.revoke", "device.uninstall", "device.uninstall_failed", "device.clock_tamper", "data.delete_all", "report.export",
 )
 
 

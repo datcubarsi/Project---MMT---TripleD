@@ -58,6 +58,10 @@ DEFAULT_DOH_ENDPOINTS: frozenset[str] = frozenset(
         "dns.adguard.com",
         "dns.nextdns.io",
         "doh.cleanbrowsing.org",
+        "chrome.cloudflare-dns.com",
+        "doh.google",
+        "doh.dns.sb",
+        "doh.mullvad.net",
     }
 )
 

@@ -147,3 +147,40 @@ def test_app_control_parent_pause_temporarily_unblocks(tmp_path: Path, monkeypat
     ctrl.set_paused(False)
     assert ctrl.is_blocked("badgame.exe", str(game_exe)) == (True, "blocked_app_name")
     assert ctrl.scan_once() == ["badgame.exe"] and 7001 in killed_pids
+
+
+def test_app_blocked_shows_explanation_dialog_and_friendly_reason(monkeypatch, make_agent_config):
+    """Nghiệm thu F2: khi chặn ứng dụng phải giải thích lý do rõ ràng và bật cửa sổ thông báo, không im lặng."""
+    from ogk_agent import service as svc_mod
+    from ogk_agent.service import AgentRuntime
+    from ogk_agent.tray_ui.block_dialog import explain_block_reason
+
+    title_sha, detail_sha = explain_block_reason("blocked_app_sha256")
+    assert "SHA-256" in title_sha and "đổi tên" in detail_sha
+
+    title_budget, detail_budget = explain_block_reason("budget_exceeded:games")
+    assert "Trò chơi" in title_budget and "hết thời gian" in detail_budget
+
+    dialog_calls: list[tuple[str, str, str]] = []
+
+    def fake_launch(app_name: str, reason: str, *, ipc_url: str = "", cooldown_sec: float = 5.0) -> bool:
+        dialog_calls.append((app_name, reason, ipc_url))
+        return True
+
+    monkeypatch.setattr(svc_mod, "launch_block_dialog_async", fake_launch)
+
+    cfg = make_agent_config(show_block_dialog=True)
+    rt = AgentRuntime(cfg)
+    try:
+        rt._on_app_blocked("game.exe", "blocked_app_sha256")
+        assert len(dialog_calls) == 1
+        assert dialog_calls[0][0] == "game.exe"
+        assert dialog_calls[0][1] == "blocked_app_sha256"
+
+        notifs = rt.drain_notifications()
+        assert len(notifs) == 1
+        assert notifs[0]["kind"] == "app_blocked"
+        assert notifs[0]["dialog_shown"] is True
+        assert "SHA-256" in notifs[0]["body"]
+    finally:
+        rt.stop()
