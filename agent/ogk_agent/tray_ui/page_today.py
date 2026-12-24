@@ -8,7 +8,6 @@ from typing import Any, Callable
 from PIL import ImageTk
 
 from ogk_agent.tray_ui.theme import (
-    AGE_GROUP_DEFAULTS,
     AGE_GROUP_LABELS,
     CATEGORY_LABELS,
     FONT_FAMILY,
@@ -313,7 +312,6 @@ class TodayPage(tk.Frame):
         dev_name = status.get("device_name") or "bé ngoan"
         age_group = status.get("age_group") or policy.get("age_group") or "9-11"
         age_label = status.get("age_label") or policy.get("age_label") or AGE_GROUP_LABELS.get(age_group, "")
-        daily_min = status.get("daily_limit_min") or policy.get("daily_limit_min") or AGE_GROUP_DEFAULTS.get(age_group, {}).get("daily_limit_min")
         age_txt = f" · {age_label}" if age_label else ""
         self.badge_top.set_text_and_colors(f"Góc nhìn minh bạch của {dev_name}{age_txt}", bg_outer=th["bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
 
@@ -345,23 +343,11 @@ class TodayPage(tk.Frame):
 
         used = int(q.get("used_today_sec", 0))
         limit = int(q.get("limit_sec", 0))
-        base_sec = int(q.get("base_limit_sec", limit))
-        extra_sec = int(q.get("extra_time_sec", 0))
         rem = int(q.get("remaining_sec", 0))
         frac = (used / limit) if limit > 0 else 0.0
 
         self.lbl_used_big.configure(text=format_duration(used))
-        if limit > 0:
-            limit_txt = f"Hạn mức {format_duration(limit)}"
-            if extra_sec > 0:
-                limit_txt += f" (gốc {format_duration(base_sec)} + {max(1, extra_sec // 60)}p thưởng · {age_label})"
-            elif daily_min and base_sec // 60 != daily_min:
-                limit_txt += f" ({age_label}: {format_duration(base_sec)} hôm nay)"
-            elif daily_min:
-                limit_txt += f" (nhóm {age_label}: {daily_min}p/ngày)"
-        else:
-            limit_txt = "Chưa đặt hạn mức"
-        self.lbl_limit_right.configure(text=limit_txt)
+        self.lbl_limit_right.configure(text=f"Hạn mức {format_duration(limit)}" if limit > 0 else "Chưa đặt hạn mức")
         if q.get("locked"):
             bar_color = "#e11d48"
             self.badge_remaining.set_text_and_colors("Đã hết giờ", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
