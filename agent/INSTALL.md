@@ -77,3 +77,28 @@ python -m ogk_agent.service stop
 python -m ogk_agent.service remove
 ```
 
+---
+
+## 5. Đối phó DNS-over-HTTPS (DoH) và chống đổi DNS thủ công (F2)
+
+### 5.1. Khi bật DoH (Secure DNS) trong Chrome / Edge / Firefox
+
+- **Firefox**: Tự động gửi truy vấn canary `use-application-dns.net`. `LocalDNSProxy` trả `NXDOMAIN`, nên Firefox tự tắt DoH và quay về DNS cục bộ `127.0.0.1:53`.
+- **Chrome / Edge**:
+  - Khi bật chế độ *"With your current service provider"* hoặc *"Custom"* bằng tên miền (`dns.google`, `cloudflare-dns.com`, `chrome.cloudflare-dns.com`, ...): `LocalDNSProxy` trả `NXDOMAIN` cho các điểm cuối DoH.
+  - **Lưu ý giới hạn & cách xử lý dứt điểm**: Chrome/Edge có sẵn danh sách **IP bootstrap cứng** (`8.8.8.8`, `1.1.1.1`, `9.9.9.9`) nên khi người dùng chọn nhà cung cấp có sẵn trong Chrome, trình duyệt có thể kết nối thẳng HTTPS (TCP/UDP 443) tới IP đó mà không cần phân giải DNS. Để chặn triệt để:
+    1. Áp dụng **Group Policy Registry** tắt Secure DNS cho Chrome & Edge (chạy PowerShell quyền Administrator):
+       ```powershell
+       python -m ogk_agent.service harden-dns --apply
+       ```
+       (Thiết lập `DnsOverHttpsMode = "off"` và `BuiltInDnsClientEnabled = 0` tại `HKLM:\SOFTWARE\Policies\Google\Chrome` và `HKLM:\SOFTWARE\Policies\Microsoft\Edge`.)
+    2. Bật `DNSBypassGuard` (tự động kích hoạt khi chạy với `--system-dns` trên cổng `53`): chặn outbound TCP/UDP 443 tới các IP bootstrap DoH và chặn DoT (TCP 853).
+
+### 5.2. Chống đổi cấu hình DNS thủ công sang `8.8.8.8`
+
+Khi chạy Agent với `--system-dns` (quyền Administrator / Windows Service):
+1. **Windows Firewall**: Chỉ cho phép tiến trình `OGK Agent` gửi truy vấn UDP/TCP cổng `53` ra ngoài; mọi ứng dụng khác gửi thẳng tới `8.8.8.8:53` bị chặn.
+2. **DNS Watchdog (chu kỳ 5 giây)**: Tự động phát hiện nếu DNS của card mạng bị đổi khỏi `127.0.0.1` / `::1`, lập tức ép lại về `127.0.0.1`, xóa cache DNS (`Clear-DnsClientCache`) và ghi nhận sự kiện cảnh báo.
+3. **Giới hạn cần nêu rõ**: Tài khoản trẻ **phải là Standard User** trên Windows (không có quyền Administrator); nếu trẻ có quyền Administrator, trẻ có thể tự tắt Windows Firewall hoặc gỡ Service.
+
+

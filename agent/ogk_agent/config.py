@@ -61,9 +61,15 @@ class AgentConfig:
     dns_port: int = 53
     upstream_dns: tuple[str, ...] = ("8.8.8.8", "1.1.1.1")
     configure_system_dns: bool = False  # Bật True khi chạy quyền Admin ở môi trường thật
+    enforce_dns_guard: bool = True      # Bật Firewall chặn 53/853/DoH bootstrap & Watchdog chống đổi sang 8.8.8.8 (F2)
     enable_dns_proxy: bool = True
     safesearch_enabled: bool = True
     block_doh: bool = True
+
+    # HTTP/HTTPS Proxy cục bộ tùy chọn để lọc theo đường dẫn (F2 - Có thì tốt)
+    enable_http_proxy: bool = False
+    http_proxy_port: int = 8080
+    blocked_url_paths: tuple[str, ...] = ()
 
     # Đồng bộ
     heartbeat_interval_sec: int = 60
@@ -79,6 +85,7 @@ class AgentConfig:
     app_scan_interval_sec: float = 2.5
     enforce_os_lock: bool = False       # Bật True để gọi LockWorkStation() thật trên Windows
     enforce_app_kill: bool = True
+    show_block_dialog: bool = True      # Hiển thị cửa sổ giải thích lý do khi chặn ứng dụng, không im lặng (F2)
 
     # Local IPC cho Tray UI (Session 1 <-> Service Session 0)
     ipc_host: str = "127.0.0.1"
@@ -148,6 +155,9 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
     cat_env = os.getenv("OGK_CATEGORIES_CSV")
     doh_env = os.getenv("OGK_DOH_ENDPOINTS_TXT")
 
+    raw_paths = os.getenv("OGK_BLOCKED_URL_PATHS", "")
+    blocked_paths = tuple(p.strip() for p in raw_paths.split(",") if p.strip())
+
     return AgentConfig(
         server_url=url.rstrip("/"),
         data_dir=resolved_dir,
@@ -157,9 +167,13 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
         dns_port=int(os.getenv("OGK_DNS_PORT", str(saved.get("dns_port", 53)))),
         upstream_dns=upstream,
         configure_system_dns=_env_bool("OGK_CONFIGURE_SYSTEM_DNS", bool(saved.get("configure_system_dns", False))),
+        enforce_dns_guard=_env_bool("OGK_ENFORCE_DNS_GUARD", True),
         enable_dns_proxy=_env_bool("OGK_ENABLE_DNS_PROXY", True),
         safesearch_enabled=_env_bool("OGK_SAFESEARCH", True),
         block_doh=_env_bool("OGK_BLOCK_DOH", True),
+        enable_http_proxy=_env_bool("OGK_ENABLE_HTTP_PROXY", False),
+        http_proxy_port=int(os.getenv("OGK_HTTP_PROXY_PORT", "8080")),
+        blocked_url_paths=blocked_paths,
         heartbeat_interval_sec=int(os.getenv("OGK_HEARTBEAT_INTERVAL", "60")),
         event_flush_interval_sec=int(os.getenv("OGK_EVENT_FLUSH_INTERVAL", "15")),
         events_max_batch=int(os.getenv("OGK_EVENTS_MAX_BATCH", "500")),
@@ -171,6 +185,7 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
         app_scan_interval_sec=float(os.getenv("OGK_APP_SCAN_INTERVAL", "2.5")),
         enforce_os_lock=_env_bool("OGK_ENFORCE_OS_LOCK", bool(saved.get("enforce_os_lock", False))),
         enforce_app_kill=_env_bool("OGK_ENFORCE_APP_KILL", True),
+        show_block_dialog=_env_bool("OGK_SHOW_BLOCK_DIALOG", True),
         ipc_host=os.getenv("OGK_IPC_HOST", "127.0.0.1"),
         ipc_port=int(os.getenv("OGK_IPC_PORT", str(saved.get("ipc_port", 47831)))),
         categories_csv=Path(cat_env) if cat_env else _find_data_file("categories.csv"),

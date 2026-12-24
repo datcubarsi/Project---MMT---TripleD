@@ -26,6 +26,7 @@ import dns.rcode
 import dns.rdatatype
 
 from ogk_agent.dns_proxy.blocklist import BlocklistManager, DomainDecision, normalize_domain
+from ogk_agent.dns_proxy.dns_guard import DNSBypassGuard
 from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
 
 log = logging.getLogger("ogk_agent.dns_proxy")
@@ -170,8 +171,10 @@ class LocalDNSProxy:
         port: int = 53,
         upstream_dns: Iterable[str] = ("8.8.8.8", "1.1.1.1"),
         configure_system_dns: bool = False,
+        enforce_dns_guard: bool = True,
         on_domain_allowed: Callable[[str, str], None] | None = None,
         on_domain_blocked: Callable[[str, DomainDecision], None] | None = None,
+        on_dns_tamper: Callable[[str, list[str]], None] | None = None,
         query_log_cooldown_sec: float = 30.0,
     ) -> None:
         self.blocklist = blocklist
@@ -180,11 +183,18 @@ class LocalDNSProxy:
         self.port = int(port)
         self.upstream_dns = tuple(upstream_dns) or ("8.8.8.8", "1.1.1.1")
         self.configure_system_dns = configure_system_dns
+        self.enforce_dns_guard = enforce_dns_guard
         self._on_domain_allowed = on_domain_allowed
         self._on_domain_blocked = on_domain_blocked
+        self._on_dns_tamper = on_dns_tamper
         self._query_log_cooldown = query_log_cooldown_sec
 
         self._sys_dns = WindowsDNSConfigurator(proxy_ip=host) if configure_system_dns else None
+        self._dns_guard = (
+            DNSBypassGuard(proxy_ip=host, on_dns_tamper=on_dns_tamper)
+            if (configure_system_dns and enforce_dns_guard)
+            else None
+        )
         self._udp_server: _ThreadingUDPServer | None = None
         self._tcp_server: _ThreadingTCPServer | None = None
         self._udp_server6: _ThreadingUDPServer6 | None = None
@@ -358,12 +368,18 @@ class LocalDNSProxy:
                 self._tcp_server6 = None
 
         if self._sys_dns and self.port == 53:
-            self._sys_dns.apply(include_ipv6=(self._udp_server6 is not None))
+            has_v6 = self._udp_server6 is not None
+            self._sys_dns.apply(include_ipv6=has_v6)
+            if self._dns_guard is not None:
+                self._dns_guard.include_ipv6 = has_v6
+                self._dns_guard.start(apply_firewall=True)
 
         log.info("DNS Proxy đã lắng nghe tại %s:%d (UDP/TCP)", self.host, self.port)
         return True
 
     def stop(self) -> None:
+        if self._dns_guard is not None:
+            self._dns_guard.stop()
         if self._sys_dns:
             self._sys_dns.restore()
         for srv in (self._udp_server, self._tcp_server, self._udp_server6, self._tcp_server6):

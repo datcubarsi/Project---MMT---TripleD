@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 from PIL import Image, ImageDraw
 
+from ogk_agent.tray_ui.block_dialog import launch_block_dialog_async
 from ogk_agent.tray_ui.transparency import format_duration, open_transparency_window
 
 log = logging.getLogger("ogk_agent.tray")
@@ -119,6 +120,13 @@ class TrayApp:
                     notifs = client.get("/notifications").json().get("items") or []
                     for item in notifs:
                         self._notify(item.get("title", "OpenPact"), item.get("body", ""))
+                        # F2: Khi Agent chạy dưới dạng Windows Service (Session 0), Tray ở Session 1 tự bật cửa sổ giải thích lý do chặn
+                        if item.get("kind") == "app_blocked" and not item.get("dialog_shown"):
+                            launch_block_dialog_async(
+                                str(item.get("app") or "Ứng dụng"),
+                                str(item.get("reason") or "blocked_app_name"),
+                                ipc_url=self.ipc_url,
+                            )
                 except Exception:
                     self._status_text = "OpenPact — Chưa kết nối được Agent Service"
                     if self._icon is not None:

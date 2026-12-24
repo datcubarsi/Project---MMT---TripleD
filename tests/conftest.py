@@ -134,6 +134,7 @@ def make_agent_config(tmp_path: Path):
             configure_system_dns=False,
             enforce_os_lock=False,
             enforce_app_kill=False,
+            show_block_dialog=False,
             categories_csv=SERVER_DIR / "app" / "data" / "categories.csv",
             doh_endpoints_txt=SERVER_DIR / "app" / "data" / "doh_endpoints.txt",
         )

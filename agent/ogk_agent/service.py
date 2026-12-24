@@ -22,6 +22,8 @@ from urllib.parse import urlparse
 from ogk_agent import __version__
 from ogk_agent.config import AgentConfig, load_config
 from ogk_agent.dns_proxy.blocklist import BlocklistManager, DomainDecision
+from ogk_agent.dns_proxy.dns_guard import BrowserDoHPolicyHelper
+from ogk_agent.dns_proxy.http_proxy import LocalHTTPProxy
 from ogk_agent.dns_proxy.proxy import LocalDNSProxy
 from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
 from ogk_agent.enforcer.app_control import AppController
@@ -33,6 +35,7 @@ from ogk_agent.sync.client import ServerClient
 from ogk_agent.sync.heartbeat import HeartbeatWorker
 from ogk_agent.sync.offline_queue import EventQueue
 from ogk_agent.sync.websocket import WebSocketWorker
+from ogk_agent.tray_ui.block_dialog import explain_block_reason, launch_block_dialog_async
 
 log = logging.getLogger("ogk_agent.service")
 
@@ -176,12 +179,13 @@ class AgentRuntime:
         http_transport: Any | None = None,
     ) -> None:
         self.config = config
+        self._machine_dpapi = machine_dpapi
         self.cache = SQLiteCache(config.db_path)
         self.cred_store = CredentialStore(config.credentials_path, machine_scope=machine_dpapi)
         self.client = ServerClient(config, self.cred_store, transport=http_transport)
 
         self._notif_lock = threading.Lock()
-        self._notifications: collections.deque[dict[str, str]] = collections.deque(maxlen=50)
+        self._notifications: collections.deque[dict[str, Any]] = collections.deque(maxlen=50)
         self._tasks_lock = threading.Lock()
         self._tasks_cache: list[dict[str, Any]] = []
         self._stop_event = threading.Event()
@@ -236,7 +240,7 @@ class AgentRuntime:
             on_category_activity=lambda cat: self.quota.record_category_activity(cat, ttl_sec=app_cat_ttl),
         )
 
-        # 6. DNS Proxy cục bộ
+        # 6. DNS Proxy cục bộ (+ DNSBypassGuard chống đổi DNS sang 8.8.8.8) & HTTP/HTTPS Proxy tùy chọn
         self.dns_proxy = LocalDNSProxy(
             self.blocklist,
             self.safesearch,
@@ -244,8 +248,17 @@ class AgentRuntime:
             port=config.dns_port,
             upstream_dns=config.upstream_dns,
             configure_system_dns=config.configure_system_dns,
+            enforce_dns_guard=config.enforce_dns_guard,
             on_domain_allowed=self._on_domain_allowed,
             on_domain_blocked=self._on_domain_blocked,
+            on_dns_tamper=self._on_dns_tamper,
+        )
+        self.http_proxy = LocalHTTPProxy(
+            self.blocklist,
+            host=config.dns_host,
+            port=config.http_proxy_port,
+            blocked_url_paths=config.blocked_url_paths,
+            on_blocked=self._on_domain_blocked,
         )
 
         # Kết nối phân phối policy xuống các module thực thi
@@ -281,17 +294,18 @@ class AgentRuntime:
     def _emit_event(self, event_type: str, subject: str, duration_sec: int = 0) -> None:
         self.event_queue.enqueue(event_type, subject, duration_sec=duration_sec)
 
-    def push_notification(self, title: str, body: str) -> None:
+    def push_notification(self, title: str, body: str, **extra: Any) -> None:
+        item: dict[str, Any] = {
+            "ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+            "title": title,
+            "body": body,
+        }
+        if extra:
+            item.update(extra)
         with self._notif_lock:
-            self._notifications.append(
-                {
-                    "ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
-                    "title": title,
-                    "body": body,
-                }
-            )
+            self._notifications.append(item)
 
-    def drain_notifications(self) -> list[dict[str, str]]:
+    def drain_notifications(self) -> list[dict[str, Any]]:
         with self._notif_lock:
             items = list(self._notifications)
             self._notifications.clear()
@@ -323,9 +337,31 @@ class AgentRuntime:
 
     def _on_app_blocked(self, name: str, reason: str) -> None:
         self.cache.record_block("app", name, reason)
+        short_reason, _ = explain_block_reason(reason)
+        dialog_shown = False
+        # Ở chế độ console (Session người dùng), mở thẳng cửa sổ giải thích lý do; ở Service (Session 0), TrayApp sẽ mở
+        if self.config.show_block_dialog and not self._machine_dpapi:
+            dialog_shown = launch_block_dialog_async(
+                name,
+                reason,
+                ipc_url=f"http://{self.config.ipc_host}:{self.ipc.port}",
+            )
         self.push_notification(
-            "Ứng dụng đã bị chặn",
-            f"Ứng dụng {name} không nằm trong danh sách được phép sử dụng ({reason}).",
+            f"Đã chặn ứng dụng: {name}",
+            f"{short_reason}. Mở màn hình minh bạch nếu em muốn xem quy tắc hoặc trao đổi với Bố/Mẹ.",
+            kind="app_blocked",
+            app=name,
+            reason=reason,
+            dialog_shown=dialog_shown,
+        )
+
+    def _on_dns_tamper(self, adapter_name: str, rogue_servers: list[str]) -> None:
+        rogues_str = "_".join(rogue_servers)[:100]
+        self.event_queue.enqueue("blocked_domain", f"dns_tamper_{rogues_str}", duration_sec=0)
+        self.cache.record_block("system", f"dns:{adapter_name}", f"dns_tamper:{','.join(rogue_servers)}")
+        self.push_notification(
+            "Đã khôi phục DNS an toàn",
+            f"Phát hiện DNS của {adapter_name} bị đổi sang {', '.join(rogue_servers)}. Hệ thống đã tự khôi phục về bộ lọc OpenPact.",
         )
 
     def _on_exhausted_categories(self, categories: set[str]) -> None:
@@ -496,6 +532,8 @@ class AgentRuntime:
 
         if self.config.enable_dns_proxy:
             self.dns_proxy.start()
+        if self.config.enable_http_proxy:
+            self.http_proxy.start()
         self.quota.start()
         self.app_control.start()
         self.event_queue.start()
@@ -515,6 +553,7 @@ class AgentRuntime:
         self.heartbeat.stop()
         self.app_control.stop()
         self.quota.stop()
+        self.http_proxy.stop()
         self.dns_proxy.stop()
         if not self.revoked:
             self.event_queue.flush_all()
@@ -610,7 +649,11 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-dns", action="store_true", help="Tắt DNS proxy cục bộ")
     p_run.add_argument("--system-dns", action="store_true", help="Tự trỏ DNS Windows sang 127.0.0.1 (cần quyền Admin)")
     p_run.add_argument("--enforce-lock", action="store_true", help="Gọi LockWorkStation() thật khi khóa máy")
+    p_run.add_argument("--http-proxy-port", type=int, default=None, help="Bật HTTP/HTTPS proxy lọc theo đường dẫn tại cổng này")
     p_run.add_argument("--tray", action="store_true", help="Tự mở kèm giao diện System Tray / Minh bạch cho trẻ")
+
+    p_harden = sub.add_parser("harden-dns", help="Xem/áp dụng chính sách trình duyệt tắt DoH (Chrome/Edge/Firefox)")
+    p_harden.add_argument("--apply", action="store_true", help="Ghi khóa Group Policy Registry tắt DoH cho Chrome & Edge (cần Admin)")
 
     p_tray = sub.add_parser("tray", help="Mở biểu tượng khay hệ thống (System Tray) cho trẻ")
     p_tray.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC kết nối với Agent")
@@ -645,6 +688,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[CHO PHÉP - {code}] {dom}  ->  {summary}")
             except Exception as exc:
                 print(f"[LỖI KẾT NỐI]      {dom}  ->  {exc}")
+        return 0
+
+    if ns.cmd == "harden-dns":
+        recs = BrowserDoHPolicyHelper.get_recommendations()
+        print(json.dumps(recs, ensure_ascii=False, indent=2))
+        if ns.apply:
+            ok = BrowserDoHPolicyHelper.apply_windows_policies()
+            print("Áp dụng chính sách Registry tắt DoH:", "THÀNH CÔNG" if ok else "THẤT BẠI (cần chạy quyền Administrator)")
+            return 0 if ok else 1
         return 0
 
     cfg = load_config(data_dir=ns.data_dir, server_url=getattr(ns, "server", None))
@@ -688,6 +740,9 @@ def main(argv: list[str] | None = None) -> int:
             cfg.configure_system_dns = True
         if ns.enforce_lock:
             cfg.enforce_os_lock = True
+        if ns.http_proxy_port is not None:
+            cfg.enable_http_proxy = True
+            cfg.http_proxy_port = ns.http_proxy_port
 
         runtime = AgentRuntime(cfg)
 
