@@ -101,6 +101,42 @@ def test_quota_enforcer_counting_idle_warnings_lock_and_add_time(tmp_path):
         cache.close()
 
 
+def test_quota_short_3min_limit_only_warns_at_1min_and_locks_at_3min(tmp_path):
+    """Nghiệm thu F1: đặt quota 3 phút không cảnh báo giả mốc 15p/5p, chỉ cảnh báo mốc 1p và khóa đúng 3 phút."""
+    cache = SQLiteCache(tmp_path / "short_quota.db")
+    warnings: list[str] = []
+    try:
+        pe = PolicyEnforcer(cache)
+        pe.is_within_schedule = lambda _dt=None: True
+        pe._data["quota_weekday_min"] = 3
+        pe._data["quota_weekend_min"] = 3
+
+        qe = QuotaEnforcer(
+            cache,
+            pe,
+            tick_sec=1,
+            enforce_os_lock=False,
+            on_event=lambda t, s, _d: warnings.append(s) if t == "quota_warning" else None,
+        )
+
+        # Sau 60s (còn 2p): không phát cảnh báo 15p/5p
+        qe.tick(elapsed_sec=60, is_active=True)
+        assert warnings == []
+        assert qe.get_status()["locked"] is False
+
+        # Sau thêm 60s (còn 1p): phát đúng cảnh báo remaining_1m
+        qe.tick(elapsed_sec=60, is_active=True)
+        assert warnings == ["remaining_1m"]
+        assert qe.get_status()["locked"] is False
+
+        # Hết 180s (3 phút): tự khóa đúng hạn mức
+        qe.tick(elapsed_sec=60, is_active=True)
+        st = qe.get_status()
+        assert st["locked"] is True and st["lock_reason"] == "quota_exceeded"
+    finally:
+        cache.close()
+
+
 def test_policy_clock_skew_adjustment_neutralizes_clock_rollback(tmp_path):
     """Bù sai lệch clock_skew_sec giúp lùi đồng hồ 3 giờ vẫn giữ đúng thời gian thực đã đối chiếu server (F1, M6)."""
     cache = SQLiteCache(tmp_path / "skew.db")
