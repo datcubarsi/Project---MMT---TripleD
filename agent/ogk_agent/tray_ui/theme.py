@@ -33,6 +33,13 @@ STATUS_LABELS = {
     "denied": "Chưa đồng ý",
 }
 
+TASK_STATUS_LABELS = {
+    "assigned": "Chưa hoàn thành",
+    "completed_pending": "Chờ Bố/Mẹ xác nhận",
+    "rewarded": "Đã được thưởng giờ!",
+    "rejected": "Làm lại nhé",
+}
+
 # 2 chế độ màu Sáng / Tối đồng bộ với OpenPact Web
 THEMES: list[dict[str, str]] = [
     {

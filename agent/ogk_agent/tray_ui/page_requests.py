@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 from typing import Any, Callable
 
-from ogk_agent.tray_ui.theme import FONT_FAMILY, STATUS_LABELS
+from ogk_agent.tray_ui.theme import FONT_FAMILY, STATUS_LABELS, TASK_STATUS_LABELS
 from ogk_agent.tray_ui.widgets import PillBadge, PillButton, RoundedCard
 
 
@@ -23,10 +23,12 @@ class RequestsPage(tk.Frame):
         *,
         theme: dict[str, str],
         on_submit: Callable[[dict[str, Any]], None],
+        on_complete_task: Callable[[str, str | None], None] | None = None,
     ) -> None:
         super().__init__(parent, bg=theme["bg"])
         self.t = theme
         self._on_submit = on_submit
+        self._on_complete_task = on_complete_task
         self._req_type = "more_time"
         self._min_chip_btns: dict[int, PillButton] = {}
         self._build()
@@ -121,6 +123,26 @@ class RequestsPage(tk.Frame):
         self.hist_list = tk.Frame(hist_card.body, bg=th["card_bg"])
         self.hist_list.pack(fill=tk.BOTH, expand=True)
 
+        # Thẻ Nhiệm vụ thưởng giờ Bố/Mẹ giao
+        tasks_card = RoundedCard(
+            self, bg_outer=th["bg"], bg_inner=th["card_bg"],
+            border_color=th["card_border"], shadow_color=th["card_shadow"], radius=24, pad_x=22, pad_y=20,
+        )
+        tasks_card.pack(fill=tk.X, pady=(10, 8))
+        tb = tasks_card.body
+        PillBadge(
+            tb, text="Nhiệm vụ nhận thưởng giờ", bg_outer=th["card_bg"],
+            bg_fill=th["mint_bg"], fg=th["mint_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=22,
+        ).pack(anchor="w")
+        tk.Label(tb, text="Nhiệm vụ Bố/Mẹ giao cho em", font=(FONT_FAMILY, 13, "bold"), fg=th["text"], bg=th["card_bg"]).pack(anchor="w", pady=(6, 2))
+        tk.Label(
+            tb,
+            text="Khi làm xong, em bấm 'Con đã hoàn thành!' để Bố/Mẹ xác nhận và cộng thêm phút dùng máy nhé.",
+            font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"],
+        ).pack(anchor="w", pady=(0, 12))
+        self.tasks_list = tk.Frame(tb, bg=th["card_bg"])
+        self.tasks_list.pack(fill=tk.X)
+
     def set_req_type(self, rtype: str, prefill_domain: str = "") -> None:
         th = self.t
         self._req_type = rtype
@@ -166,7 +188,18 @@ class RequestsPage(tk.Frame):
         self._on_submit(payload)
         self.txt_msg.delete("1.0", tk.END)
 
-    def render(self, requests: list[dict[str, Any]], recent_blocks: list[dict[str, Any]]) -> None:
+    def _handle_complete_task(self, task_id: str, note_entry: tk.Entry) -> None:
+        if not self._on_complete_task:
+            return
+        note = note_entry.get().strip() or None
+        self._on_complete_task(task_id, note)
+
+    def render(
+        self,
+        requests: list[dict[str, Any]],
+        recent_blocks: list[dict[str, Any]],
+        tasks: list[dict[str, Any]] | None = None,
+    ) -> None:
         th = self.t
         _clear(self.recent_domain_chips)
         seen: list[str] = []
@@ -205,3 +238,70 @@ class RequestsPage(tk.Frame):
                 nb = tk.Frame(box, bg=th["indigo_bg"], padx=10, pady=6)
                 nb.pack(fill=tk.X, pady=(6, 0))
                 tk.Label(nb, text=f"Lời nhắn của Bố/Mẹ: {req['decision_note']}", font=(FONT_FAMILY, 9), fg=th["indigo_fg"], bg=th["indigo_bg"], anchor="w", justify="left", wraplength=420).pack(fill=tk.X)
+
+        _clear(self.tasks_list)
+        task_items = tasks or []
+        if not task_items:
+            tk.Label(
+                self.tasks_list,
+                text="Hiện chưa có nhiệm vụ nào được giao.",
+                font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"], anchor="w",
+            ).pack(fill=tk.X)
+            return
+
+        for task in task_items[:10]:
+            tbox = tk.Frame(
+                self.tasks_list, bg=th["soft_item_bg"], padx=14, pady=12,
+                highlightthickness=1, highlightbackground=th["card_border"],
+            )
+            tbox.pack(fill=tk.X, pady=(0, 8))
+            top = tk.Frame(tbox, bg=th["soft_item_bg"])
+            top.pack(fill=tk.X)
+            left_info = tk.Frame(top, bg=th["soft_item_bg"])
+            left_info.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            tk.Label(
+                left_info, text=str(task.get("title") or "Nhiệm vụ"),
+                font=(FONT_FAMILY, 10, "bold"), fg=th["text"], bg=th["soft_item_bg"], anchor="w",
+            ).pack(anchor="w")
+            tk.Label(
+                left_info, text=f"Phần thưởng: +{int(task.get('reward_minutes') or 15)} phút",
+                font=(FONT_FAMILY, 9, "bold"), fg=th["mint_fg"], bg=th["soft_item_bg"], anchor="w",
+            ).pack(anchor="w", pady=(2, 0))
+
+            st = str(task.get("status") or "assigned")
+            if st == "rewarded":
+                s_bg, s_fg = th["mint_bg"], th["mint_fg"]
+            elif st == "completed_pending":
+                s_bg, s_fg = th["amber_bg"], th["amber_fg"]
+            elif st == "rejected":
+                s_bg, s_fg = th["rose_bg"], th["rose_fg"]
+            else:
+                s_bg, s_fg = th["indigo_bg"], th["indigo_fg"]
+            PillBadge(
+                top, text=TASK_STATUS_LABELS.get(st, st),
+                bg_outer=th["soft_item_bg"], bg_fill=s_bg, fg=s_fg,
+                font=(FONT_FAMILY, 8, "bold"), pad_x=9, height=22,
+            ).pack(side=tk.RIGHT)
+
+            if task.get("child_note"):
+                tk.Label(
+                    tbox, text=f'Ghi chú của em: "{task["child_note"]}"',
+                    font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["soft_item_bg"], anchor="w",
+                ).pack(fill=tk.X, pady=(6, 0))
+
+            if st in ("assigned", "rejected") and task.get("id"):
+                act = tk.Frame(tbox, bg=th["soft_item_bg"])
+                act.pack(fill=tk.X, pady=(8, 0))
+                note_ent = tk.Entry(
+                    act, font=(FONT_FAMILY, 9), fg=th["text"], bg=th["card_bg"],
+                    insertbackground=th["text"], relief="flat",
+                    highlightthickness=1, highlightbackground=th["card_border"], highlightcolor=th["accent"],
+                )
+                note_ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8), ipady=5)
+                tid = str(task["id"])
+                PillButton(
+                    act, text="✓  Con đã hoàn thành!",
+                    command=lambda t_id=tid, ent=note_ent: self._handle_complete_task(t_id, ent),
+                    bg_outer=th["soft_item_bg"], bg_fill=th["accent"], bg_hover=th["accent_hover"], fg="#ffffff",
+                    font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=32, radius=12,
+                ).pack(side=tk.RIGHT)

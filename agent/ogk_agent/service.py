@@ -77,27 +77,52 @@ class _LocalIPCServer:
                         self._send_json(200, {"items": reqs})
                     except Exception as exc:
                         self._send_json(502, {"error": f"Không tải được danh sách yêu cầu: {exc}"})
+                elif path == "/tasks":
+                    try:
+                        tasks = runtime.list_my_tasks()
+                        self._send_json(200, {"items": tasks})
+                    except Exception as exc:
+                        self._send_json(502, {"error": f"Không tải được danh sách nhiệm vụ: {exc}"})
                 else:
                     self._send_json(404, {"error": "Not found"})
 
             def do_POST(self) -> None:  # noqa: N802
                 path = urlparse(self.path).path
-                if path != "/requests":
-                    self._send_json(404, {"error": "Not found"})
+                if path == "/requests":
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        raw = self.rfile.read(min(length, 16384))
+                        body = json.loads(raw.decode("utf-8"))
+                        created = runtime.submit_child_request(
+                            req_type=str(body.get("type", "")),
+                            subject=body.get("subject"),
+                            minutes=body.get("minutes"),
+                            message=body.get("message"),
+                        )
+                        self._send_json(201, created)
+                    except Exception as exc:
+                        self._send_json(400, {"error": str(exc)})
                     return
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    raw = self.rfile.read(min(length, 16384))
-                    body = json.loads(raw.decode("utf-8"))
-                    created = runtime.submit_child_request(
-                        req_type=str(body.get("type", "")),
-                        subject=body.get("subject"),
-                        minutes=body.get("minutes"),
-                        message=body.get("message"),
-                    )
-                    self._send_json(201, created)
-                except Exception as exc:
-                    self._send_json(400, {"error": str(exc)})
+
+                if path.startswith("/tasks/") and path.endswith("/complete"):
+                    task_id = path[len("/tasks/"):-len("/complete")].strip("/")
+                    if not task_id or "/" in task_id:
+                        self._send_json(404, {"error": "Not found"})
+                        return
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        raw = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
+                        body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+                        updated = runtime.complete_child_task(
+                            task_id,
+                            child_note=body.get("child_note"),
+                        )
+                        self._send_json(200, updated)
+                    except Exception as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    return
+
+                self._send_json(404, {"error": "Not found"})
 
         try:
             self._server = http.server.ThreadingHTTPServer((self.host, self.port), Handler)
@@ -141,6 +166,8 @@ class AgentRuntime:
 
         self._notif_lock = threading.Lock()
         self._notifications: collections.deque[dict[str, str]] = collections.deque(maxlen=50)
+        self._tasks_lock = threading.Lock()
+        self._tasks_cache: list[dict[str, Any]] = []
         self._stop_event = threading.Event()
         self.revoked: bool = False
 
@@ -222,6 +249,7 @@ class AgentRuntime:
             on_policy_changed=lambda _ver: self.heartbeat.sync_policy(force=False),
             on_revoked=self.handle_revoked,
             on_sync_requested=self.heartbeat.trigger_now,
+            on_task_updated=self._on_task_updated,
         )
 
         # 8. Local IPC cho Tray UI
@@ -323,6 +351,63 @@ class AgentRuntime:
         subj = subject if req_type == "false_block" and subject else f"more_time_{minutes or 15}m"
         self.event_queue.enqueue("unlock_request", subj, duration_sec=0)
         return created
+
+    def _upsert_cached_task(self, task: dict[str, Any], *, remove: bool = False) -> None:
+        tid = task.get("id")
+        if not tid:
+            return
+        with self._tasks_lock:
+            remaining = [t for t in self._tasks_cache if t.get("id") != tid]
+            if not remove:
+                remaining.insert(0, dict(task))
+            self._tasks_cache = remaining[:50]
+
+    def _on_task_updated(self, msg: dict[str, Any]) -> None:
+        event = str(msg.get("event") or "").strip().lower()
+        task = msg.get("task")
+        if isinstance(task, dict):
+            self._upsert_cached_task(task, remove=(event == "deleted"))
+            title = str(task.get("title") or "Nhiệm vụ mới")
+            mins = int(task.get("reward_minutes") or 0)
+        else:
+            title, mins = "Nhiệm vụ mới", 0
+
+        if event == "assigned":
+            self.push_notification(
+                "Bố/Mẹ vừa giao nhiệm vụ mới",
+                f'"{title}" — Hoàn thành để nhận thưởng +{mins} phút!',
+            )
+        elif event == "rewarded":
+            self.push_notification(
+                "Nhiệm vụ đã được thưởng giờ!",
+                f'Chúc mừng! Bố/Mẹ đã xác nhận "{title}" và thưởng +{mins} phút.',
+            )
+        elif event == "rejected":
+            self.push_notification(
+                "Nhiệm vụ cần hoàn thiện thêm",
+                f'Bố/Mẹ nhắn "{title}" chưa đạt, con làm thêm rồi báo lại nhé!',
+            )
+
+    def list_my_tasks(self) -> list[dict[str, Any]]:
+        if not self.client.is_enrolled:
+            return []
+        try:
+            tasks = self.client.get_my_tasks()
+            with self._tasks_lock:
+                self._tasks_cache = list(tasks)
+            return tasks
+        except Exception:
+            with self._tasks_lock:
+                if self._tasks_cache:
+                    return list(self._tasks_cache)
+            raise
+
+    def complete_child_task(self, task_id: str, *, child_note: str | None = None) -> dict[str, Any]:
+        if not self.client.is_enrolled:
+            raise RuntimeError("Thiết bị chưa được ghép đôi với tài khoản phụ huynh.")
+        updated = self.client.complete_task(task_id, child_note=child_note)
+        self._upsert_cached_task(updated)
+        return updated
 
     def handle_revoked(self) -> None:
         if self.revoked:

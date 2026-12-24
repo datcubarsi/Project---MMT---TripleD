@@ -260,3 +260,16 @@ class ServerClient:
         resp = self._authed_request("GET", "/requests/mine")
         resp.raise_for_status()
         return resp.json()
+
+    def get_my_tasks(self) -> list[dict[str, Any]]:
+        resp = self._authed_request("GET", "/tasks/mine")
+        resp.raise_for_status()
+        return resp.json()
+
+    def complete_task(self, task_id: str, *, child_note: str | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "child_note": child_note.strip()[:200] if child_note and child_note.strip() else None
+        }
+        resp = self._authed_request("POST", f"/tasks/mine/{task_id}/complete", json=payload)
+        resp.raise_for_status()
+        return resp.json()

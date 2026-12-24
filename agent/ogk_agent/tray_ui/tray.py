@@ -135,7 +135,7 @@ class TrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Mở màn hình minh bạch", lambda: self._launch_transparency(0), default=True),
             pystray.MenuItem("Xin thêm 15 phút", lambda: self._quick_request_more_time(15)),
-            pystray.MenuItem("Báo trang bị chặn nhầm", lambda: self._launch_transparency(1)),
+            pystray.MenuItem("Nhiệm vụ thưởng giờ / Báo chặn nhầm", lambda: self._launch_transparency(1)),
             pystray.MenuItem("Xem quy tắc & Nhật ký luật", lambda: self._launch_transparency(2)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Đóng biểu tượng khay", self.stop),

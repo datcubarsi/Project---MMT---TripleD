@@ -73,6 +73,7 @@ class TransparencyWindow:
         self._last_status: dict[str, Any] = {}
         self._last_policy: dict[str, Any] = {}
         self._last_requests: list[dict[str, Any]] = []
+        self._last_tasks: list[dict[str, Any]] = []
 
         self.root = tk.Tk()
         self.root.title("OpenPact — Góc Minh Bạch Của Em")
@@ -104,6 +105,14 @@ class TransparencyWindow:
 
     def _ipc_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         if self._demo_data is not None:
+            if path.startswith("/tasks/") and path.endswith("/complete"):
+                tid = path[len("/tasks/"):-len("/complete")].strip("/")
+                for item in self._demo_data.setdefault("/tasks", {"items": []})["items"]:
+                    if item.get("id") == tid:
+                        item["status"] = "completed_pending"
+                        item["child_note"] = payload.get("child_note")
+                        return item
+                return {"id": tid, "status": "completed_pending"}
             item = {
                 "created_at": "Hôm nay",
                 "type": payload.get("type", "more_time"),
@@ -204,7 +213,9 @@ class TransparencyWindow:
         content.pack(fill=tk.BOTH, expand=True)
 
         self.page_today = TodayPage(content, theme=th, on_open_request=self._open_request_tab)
-        self.page_requests = RequestsPage(content, theme=th, on_submit=self._submit_request)
+        self.page_requests = RequestsPage(
+            content, theme=th, on_submit=self._submit_request, on_complete_task=self._complete_task
+        )
         self.page_rules = TransparencyRulesPage(content, theme=th, on_report_false_block=lambda d: self._open_request_tab("false_block", d))
         self.pages: list[tk.Frame] = [self.page_today, self.page_requests, self.page_rules]
 
@@ -300,6 +311,14 @@ class TransparencyWindow:
         except Exception as exc:
             messagebox.showerror("OpenPact", f"Chưa gửi được yêu cầu: {exc}")
 
+    def _complete_task(self, task_id: str, child_note: str | None) -> None:
+        try:
+            self._ipc_post(f"/tasks/{task_id}/complete", {"child_note": child_note})
+            messagebox.showinfo("OpenPact", "Đã báo hoàn thành! Chờ Bố/Mẹ xác nhận để nhận phút thưởng nhé.")
+            self.refresh_all()
+        except Exception as exc:
+            messagebox.showerror("OpenPact", f"Chưa gửi được xác nhận hoàn thành: {exc}")
+
     def refresh_all(self) -> None:
         try:
             self._last_status = self._ipc_get("/status")
@@ -308,6 +327,10 @@ class TransparencyWindow:
                 self._last_requests = self._ipc_get("/requests").get("items") or []
             except Exception:
                 self._last_requests = []
+            try:
+                self._last_tasks = self._ipc_get("/tasks").get("items") or []
+            except Exception:
+                self._last_tasks = []
             self._connected = True
         except Exception:
             self._connected = False
@@ -332,7 +355,7 @@ class TransparencyWindow:
             self.badge_conn.set_text_and_colors("● Ngoại tuyến", bg_outer=th["nav_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
 
         self.page_today.render(status, policy)
-        self.page_requests.render(self._last_requests, policy.get("recent_blocks") or [])
+        self.page_requests.render(self._last_requests, policy.get("recent_blocks") or [], self._last_tasks)
         self.page_rules.render(policy)
 
     def run(self) -> None:

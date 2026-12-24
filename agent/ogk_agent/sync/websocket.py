@@ -40,6 +40,7 @@ class WebSocketWorker:
         on_policy_changed: Callable[[int | None], None],
         on_revoked: Callable[[], None],
         on_sync_requested: Callable[[], None] | None = None,
+        on_task_updated: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.config = config
         self.cache = cache
@@ -48,6 +49,7 @@ class WebSocketWorker:
         self._on_policy_changed = on_policy_changed
         self._on_revoked = on_revoked
         self._on_sync_requested = on_sync_requested
+        self._on_task_updated = on_task_updated
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -194,6 +196,12 @@ class WebSocketWorker:
             version = msg.get("version")
             log.info("Nhận thông báo policy_changed (version=%s) qua WebSocket", version)
             await asyncio.to_thread(self._on_policy_changed, version)
+            return
+
+        if mtype == "task_updated":
+            log.info("Nhận thông báo task_updated (event=%s) qua WebSocket", msg.get("event"))
+            if self._on_task_updated:
+                await asyncio.to_thread(self._on_task_updated, msg)
             return
 
         if mtype == "revoked":
