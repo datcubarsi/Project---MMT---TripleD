@@ -132,3 +132,78 @@ def test_e2e_child_voice_more_time_and_false_block_loop(live_server: str, make_a
             assert all(r["status"] == "approved" and r["decision_note"] for r in mine)
         finally:
             runtime.stop()
+
+
+def test_e2e_reward_task_sync_between_server_and_agent(live_server: str, make_agent_config):
+    """Kịch bản F1: Phụ huynh giao nhiệm vụ -> Agent nhận thông báo WS & thấy qua IPC ->
+    Trẻ báo hoàn thành từ Agent -> Phụ huynh xác nhận -> Agent tự động nhận +20 phút (< 5s)."""
+    from tests.conftest import find_free_port
+
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "task_parent@openpact.app",
+            "full_name": "Task Parent",
+            "password": "SecurePass#2026!",
+        })
+        login = parent_http.post(
+            "/auth/login",
+            json={"email": "task_parent@openpact.app", "password": "SecurePass#2026!"},
+        ).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+
+        child = parent_http.post("/children", json={"display_name": "Bé Na"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        ipc_port = find_free_port()
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600, ipc_port=ipc_port)
+        runtime = AgentRuntime(cfg)
+        runtime.client.enroll_claim(code, device_name="PC-Na")
+        runtime.start(start_ws=True, start_ipc=True)
+        try:
+            assert _wait_until(lambda: runtime.websocket.connected, timeout=5.0)
+
+            # 1. Phụ huynh giao nhiệm vụ -> Agent nhận thông báo WS ngay lập tức
+            created = parent_http.post(
+                f"/tasks/children/{child['id']}",
+                json={"title": "Làm xong phiếu bài tập Tiếng Anh", "reward_minutes": 20},
+            )
+            assert created.status_code == 201
+            task_id = created.json()["id"]
+            assert created.json()["devices_notified"] == 1
+
+            notifs_collected: list[dict] = []
+
+            def _got_assign_notif() -> bool:
+                notifs_collected.extend(runtime.drain_notifications())
+                return any("giao nhiệm vụ mới" in n["title"].lower() for n in notifs_collected)
+
+            assert _wait_until(_got_assign_notif, timeout=4.5)
+
+            # 2. Tray UI của Agent đọc danh sách nhiệm vụ và bấm hoàn thành qua Local IPC
+            with httpx.Client(base_url=f"http://127.0.0.1:{ipc_port}", timeout=5.0) as ipc_http:
+                ipc_tasks = ipc_http.get("/tasks")
+                assert ipc_tasks.status_code == 200
+                items = ipc_tasks.json()["items"]
+                assert len(items) == 1 and items[0]["id"] == task_id and items[0]["status"] == "assigned"
+
+                comp = ipc_http.post(
+                    f"/tasks/{task_id}/complete",
+                    json={"child_note": "Con làm xong hết rồi ạ!"},
+                )
+                assert comp.status_code == 200
+                assert comp.json()["status"] == "completed_pending"
+
+            # 3. Phụ huynh xác nhận thưởng -> Agent tự cộng +20 phút (1200s) qua WebSocket
+            decided = parent_http.post(f"/tasks/{task_id}/decide", json={"decision": "approved"})
+            assert decided.status_code == 200 and decided.json()["status"] == "rewarded"
+
+            assert _wait_until(lambda: runtime.quota.get_status()["extra_time_sec"] == 20 * 60, timeout=4.5)
+
+            # 4. Kiểm tra lại qua API của Agent & Audit log trên server
+            mine = runtime.client.get_my_tasks()
+            assert len(mine) == 1 and mine[0]["status"] == "rewarded"
+
+            audits = parent_http.get(f"/audit/children/{child['id']}/rules").json()
+            assert {"task.create", "task.complete", "task.decided"} <= {a["action"] for a in audits}
+        finally:
+            runtime.stop()

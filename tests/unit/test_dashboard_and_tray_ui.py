@@ -117,6 +117,85 @@ def test_tray_ui_helpers_and_local_ipc_server(make_agent_config):
             notifs = hc.get("/notifications")
             assert notifs.status_code == 200
             assert len(notifs.json()["items"]) == 1
+
+            tasks_res = hc.get("/tasks")
+            assert tasks_res.status_code == 200 and tasks_res.json() == {"items": []}
     finally:
         ipc.stop()
         rt.stop()
+
+
+def test_reward_tasks_dashboard_audit_and_rbac(parent_client: TestClient):
+    """Kiểm tra trọn vòng đời Nhiệm vụ thưởng giờ trên Dashboard SSR, DB, Audit và phân quyền RBAC/IDOR."""
+    child = parent_client.post("/children", json={"display_name": "Tuấn Kiệt"}).json()
+    parent_client.post(
+        f"/children/{child['id']}/view-account",
+        json={"email": "kiet_view@openpact.app", "password": "KietView#2026"},
+    )
+
+    # 1. Phụ huynh giao nhiệm vụ -> 201 + hiện trên /parent/overview + ghi audit
+    created = parent_client.post(
+        f"/tasks/children/{child['id']}",
+        json={"title": "Hoàn thành 2 bài Toán OLM", "reward_minutes": 20},
+    )
+    assert created.status_code == 201, created.text
+    task = created.json()
+    assert task["status"] == "assigned" and task["reward_minutes"] == 20
+
+    ov = parent_client.get(f"/parent/overview?child_id={child['id']}")
+    assert ov.status_code == 200 and "Hoàn thành 2 bài Toán OLM" in ov.text
+
+    # 2. Phụ huynh khác không thể đọc/tạo/xóa nhiệm vụ của trẻ này (chống IDOR -> 404)
+    with TestClient(app) as other_parent:
+        other_parent.post("/auth/register", json={
+            "email": "stranger@openpact.app",
+            "full_name": "Other Parent",
+            "password": "OtherStrong#2026!",
+        })
+        ol = other_parent.post("/auth/login", json={"email": "stranger@openpact.app", "password": "OtherStrong#2026!"}).json()
+        other_parent.headers["X-CSRF-Token"] = ol["csrf_token"]
+        assert other_parent.get(f"/tasks/children/{child['id']}").status_code == 404
+        assert other_parent.post(f"/tasks/children/{child['id']}", json={"title": "Fake", "reward_minutes": 10}).status_code == 404
+        assert other_parent.delete(f"/tasks/{task['id']}").status_code == 404
+
+    # 3. Tài khoản trẻ xem được nhiệm vụ trên /child/requests, bị chặn tạo/duyệt (403), nhưng báo hoàn thành được
+    with TestClient(app) as child_tc:
+        cl = child_tc.post("/auth/login", json={"email": "kiet_view@openpact.app", "password": "KietView#2026"}).json()
+        child_tc.headers["X-CSRF-Token"] = cl["csrf_token"]
+
+        req_page = child_tc.get("/child/requests")
+        assert req_page.status_code == 200 and "Hoàn thành 2 bài Toán OLM" in req_page.text
+
+        assert child_tc.post(f"/tasks/children/{child['id']}", json={"title": "Tự giao", "reward_minutes": 30}).status_code == 403
+        assert child_tc.post(f"/tasks/{task['id']}/decide", json={"decision": "approved"}).status_code == 403
+
+        comp = child_tc.post(f"/tasks/{task['id']}/complete", json={"child_note": "Con làm xong rồi ạ!"})
+        assert comp.status_code == 200 and comp.json()["status"] == "completed_pending"
+
+        # 4. Phụ huynh yêu cầu làm lại -> trẻ nộp lại -> phụ huynh xác nhận thưởng
+        rej = parent_client.post(f"/tasks/{task['id']}/decide", json={"decision": "rejected"})
+        assert rej.status_code == 200 and rej.json()["status"] == "rejected"
+
+        comp2 = child_tc.post(f"/tasks/{task['id']}/complete", json={"child_note": "Con đã sửa lại bài 2"})
+        assert comp2.status_code == 200 and comp2.json()["status"] == "completed_pending"
+
+    ov_pending = parent_client.get(f"/parent/overview?child_id={child['id']}")
+    assert "1 nhiệm vụ chờ xác nhận" in ov_pending.text
+
+    appr = parent_client.post(f"/tasks/{task['id']}/decide", json={"decision": "approved"})
+    assert appr.status_code == 200 and appr.json()["status"] == "rewarded"
+    assert parent_client.post(f"/tasks/{task['id']}/decide", json={"decision": "approved"}).status_code == 409
+
+    ov_rewarded = parent_client.get(f"/parent/overview?child_id={child['id']}")
+    assert "+20 phút thưởng hôm nay" in ov_rewarded.text
+
+    # 5. Xóa một nhiệm vụ khác & kiểm tra đầy đủ nhật ký audit trên cả API lẫn trang báo cáo
+    t2 = parent_client.post(f"/tasks/children/{child['id']}", json={"title": "Đọc 10 trang sách", "reward_minutes": 15}).json()
+    assert parent_client.delete(f"/tasks/{t2['id']}").status_code == 204
+
+    audit_rows = parent_client.get(f"/audit/children/{child['id']}/rules").json()
+    actions = {r["action"] for r in audit_rows}
+    assert {"task.create", "task.complete", "task.decided", "task.delete"} <= actions
+
+    rep_page = parent_client.get(f"/parent/reports?child_id={child['id']}")
+    assert rep_page.status_code == 200 and "Giao nhiệm vụ" in rep_page.text and "Thưởng nhiệm vụ" in rep_page.text
