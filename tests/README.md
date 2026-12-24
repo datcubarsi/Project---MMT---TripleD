@@ -1,6 +1,6 @@
 # Bộ kiểm thử tự động OpenGuard Kids (`/tests`)
 
-Bộ kiểm thử gồm **49 test case** (**40 unit test** và **9 kịch bản tích hợp**), vượt mức tối thiểu theo đặc tả (≥ 15 unit test và ≥ 5 kịch bản tích hợp):
+Bộ kiểm thử gồm **50 test case** (**41 unit test** và **9 kịch bản tích hợp**), vượt mức tối thiểu theo đặc tả (≥ 15 unit test và ≥ 5 kịch bản tích hợp):
 
 - **Unit tests (`tests/unit/`)**:
   - Xác thực Argon2id, khóa tài khoản 5 lần sai, rate-limit, CSRF & thu hồi phiên, mã hóa AES-GCM tại chỗ, RBAC & chống IDOR.
@@ -28,7 +28,7 @@ python -m venv env
 ```
 
 ### Bước 3: Chạy kiểm thử
-Chạy toàn bộ 49 test:
+Chạy toàn bộ 50 test:
 
 ```powershell
 .\env\Scripts\python.exe -m pytest

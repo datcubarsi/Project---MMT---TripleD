@@ -233,10 +233,10 @@ class QuotaEnforcer:
             total_limit = self.policy.daily_quota_sec() + self._state.extra_time_sec
             remaining_sec = max(0, total_limit - self._state.used_today_sec)
 
-            # Kiểm tra cảnh báo trước khi hết giờ (15p, 5p, 1p)
+            # Kiểm tra cảnh báo trước khi hết giờ (15p, 5p, 1p) — chỉ cảnh báo các mốc nhỏ hơn hạn mức tổng
             if not self._state.locked and total_limit > 0:
                 for mins in WARNING_MINUTES:
-                    if 0 < remaining_sec <= mins * 60 and mins not in self._state.warned_levels:
+                    if mins * 60 < total_limit and 0 < remaining_sec <= mins * 60 and mins not in self._state.warned_levels:
                         self._state.warned_levels.append(mins)
                         warning_to_send = mins
                         break
