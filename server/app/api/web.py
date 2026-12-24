@@ -224,8 +224,8 @@ def _policy_to_view(raw_data: dict[str, Any]) -> PolicyView:
             "name": a.get("name", ""),
             "process_name": a.get("name", ""),
             "sha256": a.get("sha256"),
-            "category": "uncategorized",
-            "action": default_action,
+            "category": a.get("category") or "uncategorized",
+            "action": a.get("action") or default_action,
         }
         for a in eff.get("apps", [])
     ]
@@ -640,6 +640,15 @@ def _format_audit_entry(
         badge_class = "tinted-rose"
         dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị cũ"
         detail = f"Đã gỡ kết nối thiết bị: {dev_name}"
+
+    elif action == "device.clock_tamper":
+        action_label = "Cảnh báo chỉnh đồng hồ"
+        badge_class = "tinted-rose"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị của con"
+        skew_val = int(new.get("clock_skew_sec") or 0)
+        mins_off = max(1, round(abs(skew_val) / 60))
+        dir_txt = "lùi" if skew_val < 0 else "tăng"
+        detail = f"Phát hiện đồng hồ máy {dev_name} bị {dir_txt} khoảng {mins_off} phút so với máy chủ (hạn mức không thay đổi)"
 
     elif action == "policy.update":
         action_label = "Cập nhật quy tắc"

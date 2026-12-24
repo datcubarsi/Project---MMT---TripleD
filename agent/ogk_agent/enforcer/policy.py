@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -17,6 +18,8 @@ from ogk_agent.security.hmac_verify import verify_policy_signature
 from ogk_agent.storage.sqlite_cache import CachedPolicy, SQLiteCache
 
 log = logging.getLogger("ogk_agent.policy")
+
+CLOCK_TAMPER_THRESHOLD_SEC = 120
 
 VALID_AGE_GROUPS: tuple[str, ...] = ("6-8", "9-11", "12-14", "15-17")
 DEFAULT_AGE_GROUP = "9-11"
@@ -49,9 +52,9 @@ AGE_GROUP_POLICY_PRESETS: dict[str, dict[str, Any]] = {
         "schedule": _schedule_window(14, 40, 14, 42),  # 07:00-20:00 / 07:00-21:00
         "app_mode": "blocklist",
         "apps": [
-            {"name": "discord.exe", "sha256": None},
-            {"name": "roblox.exe", "sha256": None},
-            {"name": "steam.exe", "sha256": None},
+            {"name": "discord.exe", "sha256": None, "category": "social_media", "action": "block"},
+            {"name": "roblox.exe", "sha256": None, "category": "games", "action": "block"},
+            {"name": "steam.exe", "sha256": None, "category": "games", "action": "block"},
         ],
         "blocked_categories": ["social_media", "inappropriate", "games"],
         "category_budgets_min": {"entertainment": 30},
@@ -66,7 +69,7 @@ AGE_GROUP_POLICY_PRESETS: dict[str, dict[str, Any]] = {
     "12-14": {
         "schedule": _schedule_window(13, 44, 13, 45),  # 06:30-22:00 / 06:30-22:30
         "app_mode": "blocklist",
-        "apps": [{"name": "steam.exe", "sha256": None}],
+        "apps": [{"name": "steam.exe", "sha256": None, "category": "games", "action": "block"}],
         "blocked_categories": ["social_media", "inappropriate"],
         "category_budgets_min": {"games": 45, "entertainment": 60},
     },
@@ -134,6 +137,27 @@ class PolicyEnforcer:
         self._data: dict[str, Any] = default_policy_data(self._age_group)
         self._updated_at: str = ""
         self._subscribers: list[Callable[[dict[str, Any], int], None]] = []
+
+        # Neo đồng hồ đơn điệu (monotonic anchor) + high-water mark chống chỉnh đồng hồ hệ thống (F1)
+        now_wall = datetime.now(timezone.utc)
+        now_mono = time.monotonic()
+        stored_skew = self.cache.get_clock_skew_sec()
+        candidate_utc = now_wall - timedelta(seconds=stored_skew)
+        trusted = self.cache.get_trusted_utc()
+        self._startup_tamper_delta_sec: int | None = None
+        if trusted is not None and candidate_utc < trusted - timedelta(seconds=CLOCK_TAMPER_THRESHOLD_SEC):
+            # Đồng hồ bị lùi trước khi Agent khởi động lại -> khóa chặt ở mốc trusted, bù skew ngay
+            self._startup_tamper_delta_sec = int((candidate_utc - trusted).total_seconds())
+            new_skew = int((now_wall - trusted).total_seconds())
+            self.cache.set_clock_skew_sec(new_skew)
+            stored_skew = new_skew
+            self._anchor_utc = trusted
+        else:
+            self._anchor_utc = max(candidate_utc, trusted) if trusted is not None else candidate_utc
+            self.cache.set_trusted_utc(self._anchor_utc)
+        self._anchor_mono: float = now_mono
+        self._last_checked_skew: int = stored_skew
+        self._last_trusted_persist_mono: float = now_mono
 
     def subscribe(self, callback: Callable[[dict[str, Any], int], None]) -> None:
         """Đăng ký hàm nhận thông báo mỗi khi chính sách thay đổi."""
@@ -266,13 +290,94 @@ class PolicyEnforcer:
 
     # ---------- Đồng hồ hiệu chỉnh, lịch 7x48 và chính sách ngoại tuyến ----------
 
-    def adjusted_utc_now(self) -> datetime:
-        """Thời điểm UTC đã bù sai lệch đồng hồ (chống trẻ chỉnh giờ máy)."""
-        skew = self.cache.get_clock_skew_sec()
-        return datetime.now(timezone.utc) - timedelta(seconds=skew)
+    def sync_server_time(
+        self,
+        server_utc: datetime,
+        *,
+        wall_utc: datetime | None = None,
+        now_mono: float | None = None,
+    ) -> int:
+        """Neo lại đồng hồ đáng tin cậy theo thời gian chuẩn từ Server và trả về clock_skew_sec mới."""
+        srv = server_utc.astimezone(timezone.utc) if server_utc.tzinfo else server_utc.replace(tzinfo=timezone.utc)
+        wall = wall_utc or datetime.now(timezone.utc)
+        if wall.tzinfo is None:
+            wall = wall.replace(tzinfo=timezone.utc)
+        mono = time.monotonic() if now_mono is None else now_mono
+        skew = int((wall - srv).total_seconds())
+        with self._lock:
+            self._anchor_utc = srv
+            self._anchor_mono = mono
+            self._last_checked_skew = skew
+            self._last_trusted_persist_mono = mono
+            self.cache.set_clock_skew_sec(skew)
+            self.cache.set_trusted_utc(srv)
+        return skew
 
-    def adjusted_local_now(self) -> datetime:
-        return self.adjusted_utc_now().astimezone()
+    def detect_clock_tamper(
+        self,
+        *,
+        wall_utc: datetime | None = None,
+        now_mono: float | None = None,
+        threshold_sec: int = CLOCK_TAMPER_THRESHOLD_SEC,
+    ) -> int | None:
+        """Phát hiện chỉnh đồng hồ hệ thống cục bộ (cả online & offline) bằng đồng hồ đơn điệu.
+
+        Trả về độ lệch nhảy đột ngột (giây, âm = lùi đồng hồ, dương = tua nhanh) nếu vượt ngưỡng;
+        đồng thời tự động cập nhật `clock_skew_sec` để trung hòa việc chỉnh đồng hồ ngay lập tức.
+        """
+        wall = wall_utc or datetime.now(timezone.utc)
+        if wall.tzinfo is None:
+            wall = wall.replace(tzinfo=timezone.utc)
+        mono = time.monotonic() if now_mono is None else now_mono
+
+        with self._lock:
+            if self._startup_tamper_delta_sec is not None:
+                delta = self._startup_tamper_delta_sec
+                self._startup_tamper_delta_sec = None
+                return delta
+
+            cur_skew = self.cache.get_clock_skew_sec()
+            if cur_skew != self._last_checked_skew:
+                # Đồng bộ lại neo nếu skew được cập nhật từ bên ngoài (heartbeat hoặc test)
+                self._anchor_utc = wall - timedelta(seconds=cur_skew)
+                self._anchor_mono = mono
+                self._last_checked_skew = cur_skew
+                return None
+
+            elapsed = max(0.0, mono - self._anchor_mono)
+            expected_utc = self._anchor_utc + timedelta(seconds=elapsed)
+            effective_wall = wall - timedelta(seconds=cur_skew)
+            jump_sec = int((effective_wall - expected_utc).total_seconds())
+
+            if abs(jump_sec) >= threshold_sec:
+                # Tự động bù skew để adjusted_utc_now() tiếp tục chạy đúng theo expected_utc
+                new_skew = int((wall - expected_utc).total_seconds())
+                self.cache.set_clock_skew_sec(new_skew)
+                self._last_checked_skew = new_skew
+                self.cache.set_trusted_utc(expected_utc)
+                self._last_trusted_persist_mono = mono
+                log.warning(
+                    "Phát hiện chỉnh đồng hồ hệ thống (jump=%+ds)! Đã bù clock_skew=%+ds để bảo toàn hạn mức.",
+                    jump_sec,
+                    new_skew,
+                )
+                return jump_sec
+
+            if mono - self._last_trusted_persist_mono >= 30.0:
+                self.cache.set_trusted_utc(effective_wall)
+                self._last_trusted_persist_mono = mono
+            return None
+
+    def adjusted_utc_now(self, wall_utc: datetime | None = None) -> datetime:
+        """Thời điểm UTC đã bù sai lệch đồng hồ (chống trẻ chỉnh giờ máy)."""
+        now_w = wall_utc or datetime.now(timezone.utc)
+        if now_w.tzinfo is None:
+            now_w = now_w.replace(tzinfo=timezone.utc)
+        skew = self.cache.get_clock_skew_sec()
+        return now_w - timedelta(seconds=skew)
+
+    def adjusted_local_now(self, wall_utc: datetime | None = None) -> datetime:
+        return self.adjusted_utc_now(wall_utc=wall_utc).astimezone()
 
     def is_within_schedule(self, local_dt: datetime | None = None) -> bool:
         """Kiểm tra thời điểm hiện tại có thuộc khe `'1'` trong ma trận 7×48 hay không."""

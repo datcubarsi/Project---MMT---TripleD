@@ -89,6 +89,9 @@ class _LocalIPCServer:
             def do_POST(self) -> None:  # noqa: N802
                 path = urlparse(self.path).path
                 if path == "/sync":
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length > 0:
+                        self.rfile.read(min(length, 16384))
                     ok = runtime.heartbeat.sync_policy(force=False)
                     self._send_json(
                         200,
@@ -215,18 +218,22 @@ class AgentRuntime:
             self.policy,
             tick_sec=config.quota_tick_sec,
             idle_threshold_sec=config.idle_threshold_sec,
+            grace_period_sec=config.grace_period_sec,
             enforce_os_lock=config.enforce_os_lock,
             on_event=self._emit_event,
             on_notify=self.push_notification,
-            on_exhausted_categories=self.blocklist.set_exhausted_categories,
+            on_exhausted_categories=self._on_exhausted_categories,
+            on_clock_tamper=self._on_clock_tamper,
         )
 
         # 5. Kiểm soát ứng dụng
+        app_cat_ttl = max(6.0, float(config.app_scan_interval_sec) * 2.5)
         self.app_control = AppController(
             scan_interval_sec=config.app_scan_interval_sec,
             enforce_kill=config.enforce_app_kill,
             on_event=self._emit_event,
             on_blocked=self._on_app_blocked,
+            on_category_activity=lambda cat: self.quota.record_category_activity(cat, ttl_sec=app_cat_ttl),
         )
 
         # 6. DNS Proxy cục bộ
@@ -252,6 +259,7 @@ class AgentRuntime:
             on_policy_fetched=self._apply_fetched_policy,
             on_command=self.handle_command,
             on_revoked=self.handle_revoked,
+            on_server_time=self.policy.sync_server_time,
             interval_sec=config.heartbeat_interval_sec,
         )
         self.websocket = WebSocketWorker(
@@ -319,6 +327,14 @@ class AgentRuntime:
             "Ứng dụng đã bị chặn",
             f"Ứng dụng {name} không nằm trong danh sách được phép sử dụng ({reason}).",
         )
+
+    def _on_exhausted_categories(self, categories: set[str]) -> None:
+        self.blocklist.set_exhausted_categories(categories)
+        self.app_control.set_exhausted_categories(categories)
+
+    def _on_clock_tamper(self, _delta_sec: int) -> None:
+        if hasattr(self, "heartbeat"):
+            self.heartbeat.trigger_now()
 
     def _heartbeat_status(self) -> dict[str, Any]:
         q = self.quota.get_status()

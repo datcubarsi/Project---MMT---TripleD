@@ -665,6 +665,8 @@
         .map((a) => ({
           name: (a.process_name || a.name || "").trim(),
           sha256: a.sha256 || null,
+          category: a.category || null,
+          action: a.action || "block",
         }))
         .filter((a) => a.name);
       const policyPayload = {

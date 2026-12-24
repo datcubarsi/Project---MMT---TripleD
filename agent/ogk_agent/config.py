@@ -74,7 +74,8 @@ class AgentConfig:
 
     # Thực thi
     quota_tick_sec: int = 1
-    idle_threshold_sec: int = 60
+    idle_threshold_sec: int = 300       # 5 phút không thao tác -> dừng đếm thời gian sử dụng thực (F1)
+    grace_period_sec: int = 60          # 60 giây ân hạn để trẻ lưu bài trước khi khóa khi hết quota (F1)
     app_scan_interval_sec: float = 2.5
     enforce_os_lock: bool = False       # Bật True để gọi LockWorkStation() thật trên Windows
     enforce_app_kill: bool = True
@@ -165,7 +166,8 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
         events_max_queue=int(os.getenv("OGK_EVENTS_MAX_QUEUE", "10000")),
         ws_ping_interval_sec=int(os.getenv("OGK_WS_PING_INTERVAL", "25")),
         quota_tick_sec=int(os.getenv("OGK_QUOTA_TICK_SEC", "1")),
-        idle_threshold_sec=int(os.getenv("OGK_IDLE_THRESHOLD_SEC", "60")),
+        idle_threshold_sec=int(os.getenv("OGK_IDLE_THRESHOLD_SEC", "300")),
+        grace_period_sec=int(os.getenv("OGK_GRACE_PERIOD_SEC", "60")),
         app_scan_interval_sec=float(os.getenv("OGK_APP_SCAN_INTERVAL", "2.5")),
         enforce_os_lock=_env_bool("OGK_ENFORCE_OS_LOCK", bool(saved.get("enforce_os_lock", False))),
         enforce_app_kill=_env_bool("OGK_ENFORCE_APP_KILL", True),

@@ -64,9 +64,9 @@ AGE_GROUP_POLICY_PRESETS: dict[str, dict] = {
         "schedule": _schedule_window(14, 40, 14, 42),  # 07:00-20:00 / 07:00-21:00
         "app_mode": "blocklist",
         "apps": [
-            {"name": "discord.exe", "sha256": None},
-            {"name": "roblox.exe", "sha256": None},
-            {"name": "steam.exe", "sha256": None},
+            {"name": "discord.exe", "sha256": None, "category": "social_media", "action": "block"},
+            {"name": "roblox.exe", "sha256": None, "category": "games", "action": "block"},
+            {"name": "steam.exe", "sha256": None, "category": "games", "action": "block"},
         ],
         "blocked_categories": ["social_media", "inappropriate", "games"],
         "category_budgets_min": {"entertainment": 30},
@@ -81,7 +81,7 @@ AGE_GROUP_POLICY_PRESETS: dict[str, dict] = {
     "12-14": {
         "schedule": _schedule_window(13, 44, 13, 45),  # 06:30-22:00 / 06:30-22:30
         "app_mode": "blocklist",
-        "apps": [{"name": "steam.exe", "sha256": None}],
+        "apps": [{"name": "steam.exe", "sha256": None, "category": "games", "action": "block"}],
         "blocked_categories": ["social_media", "inappropriate"],
         "category_budgets_min": {"games": 45, "entertainment": 60},
     },
@@ -112,6 +112,8 @@ class AppRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
     sha256: str | None = None  # đối chiếu mã băm tệp thực thi, để đổi tên tệp vẫn nhận diện được
+    category: Category | None = None  # phân nhóm ứng dụng (education, games, entertainment...) để đếm ngân sách độc lập
+    action: Literal["allow", "limit", "block"] | None = None  # allow | limit (theo ngân sách nhóm) | block
 
     @field_validator("name")
     @classmethod

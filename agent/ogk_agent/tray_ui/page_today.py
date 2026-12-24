@@ -64,6 +64,19 @@ class TodayPage(tk.Frame):
             font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
         ).pack(side=tk.RIGHT, padx=(10, 0))
 
+        self.grace_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#d97706", radius=18, pad_x=18, pad_y=12)
+        gr = self.grace_banner.body
+        grace_left = tk.Frame(gr, bg="#d97706")
+        grace_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(grace_left, text="⏳  KHOẢNG ÂN HẠN LƯU BÀI (60 GIÂY)", font=(FONT_FAMILY, 8, "bold"), fg="#fef3c7", bg="#d97706").pack(anchor="w")
+        self.lbl_grace_banner = tk.Label(grace_left, text="", font=(FONT_FAMILY, 10, "bold"), fg="#ffffff", bg="#d97706", anchor="w")
+        self.lbl_grace_banner.pack(anchor="w")
+        PillButton(
+            gr, text="Xin thêm giờ", command=lambda: self._on_open_request("more_time", ""),
+            bg_outer="#d97706", bg_fill="#ffffff", bg_hover="#fef3c7", fg="#b45309",
+            font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
+        ).pack(side=tk.RIGHT, padx=(10, 0))
+
         self.task_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner=th["accent"], radius=18, pad_x=18, pad_y=12)
         tr = self.task_banner.body
         task_left = tk.Frame(tr, bg=th["accent"])
@@ -189,7 +202,7 @@ class TodayPage(tk.Frame):
         self.quota_bar.pack(fill=tk.X, pady=(0, 12))
         tk.Label(
             qb,
-            text="Trước khi hết giờ 15, 5 và 1 phút, máy sẽ nhắc trước để em có thời gian lưu bài đang làm.",
+            text="Trước khi hết giờ 10, 5 và 1 phút, máy sẽ nhắc trước và có 60 giây ân hạn để em lưu bài đang làm.",
             font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"], anchor="w", justify="left", wraplength=500,
         ).pack(fill=tk.X)
 
@@ -309,8 +322,15 @@ class TodayPage(tk.Frame):
             r_text = LOCK_REASON_LABELS.get(reason, f"Đang tạm khóa ({reason})")
             self.lbl_lock_banner.configure(text=f"{r_text}. Em có thể gửi lời xin thêm giờ nếu cần làm bài tập nhé!")
             self.lock_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+            self.grace_banner.pack_forget()
+        elif q.get("in_grace_period"):
+            g_rem = int(q.get("grace_remaining_sec", 0))
+            self.lbl_grace_banner.configure(text=f"Đã hết thời gian hôm nay — còn {g_rem} giây để em lưu bài trước khi máy tự khóa!")
+            self.grace_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+            self.lock_banner.pack_forget()
         else:
             self.lock_banner.pack_forget()
+            self.grace_banner.pack_forget()
 
         unread_tasks = sum(1 for t in (tasks or []) if t.get("status") in ("assigned", "rejected"))
         if unread_tasks > 0:
@@ -342,10 +362,17 @@ class TodayPage(tk.Frame):
         else:
             limit_txt = "Chưa đặt hạn mức"
         self.lbl_limit_right.configure(text=limit_txt)
-        if q.get("locked") or (limit > 0 and rem <= 0):
+        if q.get("locked"):
             bar_color = "#e11d48"
             self.badge_remaining.set_text_and_colors("Đã hết giờ", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
-        elif limit > 0 and rem <= 15 * 60:
+        elif q.get("in_grace_period"):
+            g_rem = int(q.get("grace_remaining_sec", 0))
+            bar_color = "#d97706"
+            self.badge_remaining.set_text_and_colors(f"Ân hạn {g_rem}s", bg_outer=th["card_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
+        elif limit > 0 and rem <= 0:
+            bar_color = "#e11d48"
+            self.badge_remaining.set_text_and_colors("Đã hết giờ", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
+        elif limit > 0 and rem <= 10 * 60:
             bar_color = "#f59e0b"
             self.badge_remaining.set_text_and_colors(f"Còn {format_duration(rem)}", bg_outer=th["card_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
         else:
@@ -367,7 +394,13 @@ class TodayPage(tk.Frame):
                 row = tk.Frame(self.apps_list_box, bg=th["soft_item_bg"], padx=10, pady=7)
                 row.pack(fill=tk.X, pady=(0, 6))
                 tk.Label(row, text=CATEGORY_LABELS.get(cat, cat), font=(FONT_FAMILY, 9, "bold"), fg=th["text"], bg=th["soft_item_bg"]).pack(side=tk.LEFT)
-                tk.Label(row, text=f"{format_duration(info['used_sec'])} / {format_duration(info['limit_sec'])}", font=(FONT_FAMILY, 9, "bold"), fg=th["progress"], bg=th["soft_item_bg"]).pack(side=tk.RIGHT)
+                lim_val = info.get("limit_sec")
+                val_txt = (
+                    f"{format_duration(info['used_sec'])} / Không giới hạn"
+                    if lim_val is None or info.get("unlimited")
+                    else f"{format_duration(info['used_sec'])} / {format_duration(lim_val)}"
+                )
+                tk.Label(row, text=val_txt, font=(FONT_FAMILY, 9, "bold"), fg=th["progress"], bg=th["soft_item_bg"]).pack(side=tk.RIGHT)
         else:
             tk.Label(self.apps_list_box, text="Chưa có dữ liệu.", font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"], anchor="w").pack(fill=tk.X)
 

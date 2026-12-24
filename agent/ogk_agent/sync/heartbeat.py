@@ -32,6 +32,7 @@ class HeartbeatWorker:
         on_policy_fetched: Callable[[dict[str, Any]], bool],
         on_command: Callable[[dict[str, Any]], None],
         on_revoked: Callable[[], None] | None = None,
+        on_server_time: Callable[[datetime], None] | None = None,
         interval_sec: int = 60,
     ) -> None:
         self.cache = cache
@@ -40,6 +41,7 @@ class HeartbeatWorker:
         self._on_policy_fetched = on_policy_fetched
         self._on_command = on_command
         self._on_revoked = on_revoked
+        self._on_server_time = on_server_time
         self.interval_sec = max(5, int(interval_sec))
 
         self._stop = threading.Event()
@@ -100,8 +102,17 @@ class HeartbeatWorker:
             return None
 
         self.online = True
-        self.cache.touch_online(resp.get("server_time"))
-        if resp.get("clock_skew_sec") is not None:
+        server_time_raw = resp.get("server_time")
+        self.cache.touch_online(server_time_raw)
+        if server_time_raw and self._on_server_time:
+            try:
+                srv_dt = datetime.fromisoformat(str(server_time_raw).rstrip("Z")).replace(tzinfo=timezone.utc)
+                self._on_server_time(srv_dt)
+            except Exception as exc:
+                log.debug("Không phân tích được server_time=%r: %s", server_time_raw, exc)
+                if resp.get("clock_skew_sec") is not None:
+                    self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
+        elif resp.get("clock_skew_sec") is not None:
             self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
 
         # Kiểm tra lệch phiên bản policy

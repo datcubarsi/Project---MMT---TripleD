@@ -94,14 +94,19 @@ class TrayApp:
                     locked = bool(q.get("locked", False))
                     online = bool(st.get("online", False))
 
+                    in_grace = bool(q.get("in_grace_period", False))
+                    grace_rem = int(q.get("grace_remaining_sec", 0))
                     if locked:
                         color = "#dc2626"  # Đỏ: đang khóa
                         self._status_text = "OpenPact — Thiết bị đang tạm khóa"
+                    elif in_grace:
+                        color = "#dc2626"  # Đỏ: đang trong 60 giây ân hạn lưu bài
+                        self._status_text = f"OpenPact — Hết giờ, còn {grace_rem}s ân hạn lưu bài!"
                     elif not online:
                         color = "#64748b"  # Xám: ngoại tuyến
                         self._status_text = f"OpenPact (Ngoại tuyến) — Còn {format_duration(rem)}"
-                    elif rem <= 15 * 60:
-                        color = "#d97706"  # Cam: sắp hết giờ
+                    elif rem <= 10 * 60:
+                        color = "#d97706"  # Cam: sắp hết giờ (<= 10p)
                         self._status_text = f"OpenPact — Sắp hết giờ (còn {format_duration(rem)})"
                     else:
                         color = "#16a34a"  # Xanh: bình thường
