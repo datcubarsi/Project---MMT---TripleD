@@ -1,7 +1,7 @@
 <h1 align="center">CHÍNH SÁCH QUYỀN RIÊNG TƯ VÀ TỐI THIỂU DỮ LIỆU</h1>
 <p align="center"><strong>ĐỒ ÁN MÔN HỌC — OPENGUARD KIDS (OPENPACT)</strong></p>
 
-> Tài liệu đặc tả chính sách dữ liệu của hệ thống **OpenGuard Kids (OGK / OpenPact)** theo nguyên tắc **NT2 (Tối thiểu dữ liệu)**, **NT5 (Minh bạch hai chiều)** và **Nghị định 13/2023/NĐ-CP** về bảo vệ dữ liệu cá nhân của trẻ em.
+> Tài liệu đặc tả chính sách dữ liệu của hệ thống **OpenGuard Kids (OGK / OpenPact)** theo nguyên tắc **tối thiểu dữ liệu**, **minh bạch hai chiều** và **Nghị định 13/2023/NĐ-CP** về bảo vệ dữ liệu cá nhân của trẻ em.
 
 ---
 
@@ -14,15 +14,15 @@ Mọi trường dữ liệu lưu trữ trên `OGK-Server` và `OGK-Agent` đều
 | **Tài khoản (`User`)** | `email`, `full_name`, `role` (`parent` / `child-view` / `admin`), `password_hash`, `totp_secret` | Đăng nhập, phân quyền RBAC và xác thực 2 lớp TOTP | Đến khi xóa tài khoản | Chủ tài khoản (`admin` chỉ xem audit hệ thống) | Băm **Argon2id**; `totp_secret` mã hóa **AES-GCM** |
 | **Hồ sơ trẻ (`Child`)** | `display_name`, `age_group` (`6-8`, `9-11`, `12-14`, `15-17`), `paused_until`, `data_purged_at` | Gắn tên hiển thị và áp dụng preset hạn mức/bộ lọc theo độ tuổi | Đến khi phụ huynh xóa hồ sơ | Phụ huynh sở hữu & tài khoản `child-view` tương ứng | `display_name` mã hóa **AES-GCM**; chống IDOR ở tầng truy vấn |
 | **Thiết bị (`Device`, `DeviceToken`)** | `name`, `fingerprint_hash`, `device_key`, `access_token`, `refresh_token`, `last_seen_at`, `used_today_sec`, `locked`, `clock_skew_sec` | Ghép đôi có đồng thuận phụ huynh (mã 8 ký tự, hạn 10 phút), xác thực API và bù lệch giờ | Đến khi gỡ thiết bị (`revoked` / `uninstall`) | Phụ huynh sở hữu (`child-view` chỉ xem trạng thái dùng) | `fingerprint_hash` & token băm **SHA-256**; trên Agent lưu bằng **DPAPI** |
-| **Chính sách (`Policy`)** | `version`, `data` (lịch 7×48, quota, danh sách web/app, chế độ offline), `signature` | Quy định khung giờ, hạn mức và quy tắc lọc trên thiết bị | Phiên bản hiện hành (cập nhật đè) | Phụ huynh sở hữu & trẻ (**NT5**) | Ký **HMAC-SHA256** bằng `device_key`; Agent từ chối nếu sai chữ ký |
-| **Sự kiện (`Event`)** | 7 trường bắt buộc: `ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id` (+ `event_id` chống ghi đôi) | Thống kê thời gian, top 10 app/tên miền, số lần chặn và cảnh báo | **Tối đa 90 ngày** (`retention_job`), hoặc xóa ngay theo yêu cầu | Phụ huynh sở hữu & chính trẻ đó (**NT5**) | `subject` chỉ giữ tên app hoặc tên miền cấp hai (`sanitize_subject`) |
-| **Yêu cầu & Nhiệm vụ (`ChildRequest`, `RewardTask`)** | `type`, `subject`, `minutes`, `message`, `title`, `reward_minutes`, `child_note`, `status` | Thực hiện **NT3** (*Xin thêm giờ*, *Báo chặn nhầm*) và thưởng giờ làm nhiệm vụ | Đến khi xóa dữ liệu/hồ sơ trẻ | Phụ huynh sở hữu & chính trẻ đó | `message` mã hóa **AES-GCM** tại SQLite |
-| **Nhật ký kiểm toán (`AuditLog`)** | `ts`, `actor_id`, `action`, `target`, `ip`, `old_value`, `new_value` | Minh bạch mọi thay đổi luật, tạm nghỉ, gỡ thiết bị (**NT5**) | Phục vụ truy vết kiểm toán đến khi xóa tài khoản | Phụ huynh (đầy đủ); `child-view` **ẩn `ip` và `actor_id`** | Chỉ đọc qua API; tự động ghi mọi thao tác nhạy cảm |
-| **Bộ đệm cục bộ (`agent_cache.db`)** | `policy_cache`, `quota_state`, `event_queue`, `recent_blocks` | Thực thi khi mất mạng và hiển thị lý do chặn gần nhất (**NT4**) | Xóa ngay khi nhận `purge_cache` / `uninstall` (hoặc quá 90 ngày) | Chỉ `SYSTEM` & `Administrators` trên máy (ACL `icacls`) | Bảo vệ thư mục bằng ACL; tự dọn khi có lệnh xóa |
+| **Chính sách (`Policy`)** | `version`, `data` (lịch 7×48, quota, danh sách web/app, chế độ offline), `signature` | Quy định khung giờ, hạn mức và quy tắc lọc trên thiết bị | Phiên bản hiện hành (cập nhật đè) | Phụ huynh sở hữu & trẻ | Ký **HMAC-SHA256** bằng `device_key`; Agent từ chối nếu sai chữ ký |
+| **Sự kiện (`Event`)** | 7 trường bắt buộc: `ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id` (+ `event_id` chống ghi đôi) | Thống kê thời gian, top 10 app/tên miền, số lần chặn và cảnh báo | **Tối đa 90 ngày** (`retention_job`), hoặc xóa ngay theo yêu cầu | Phụ huynh sở hữu & chính trẻ đó | `subject` chỉ giữ tên app hoặc tên miền cấp hai (`sanitize_subject`) |
+| **Yêu cầu & Nhiệm vụ (`ChildRequest`, `RewardTask`)** | `type`, `subject`, `minutes`, `message`, `title`, `reward_minutes`, `child_note`, `status` | Gửi/phản hồi (*Xin thêm giờ*, *Báo chặn nhầm*) và thưởng giờ làm nhiệm vụ | Đến khi xóa dữ liệu/hồ sơ trẻ | Phụ huynh sở hữu & chính trẻ đó | `message` mã hóa **AES-GCM** tại SQLite |
+| **Nhật ký kiểm toán (`AuditLog`)** | `ts`, `actor_id`, `action`, `target`, `ip`, `old_value`, `new_value` | Minh bạch mọi thay đổi luật, tạm nghỉ, gỡ thiết bị | Phục vụ truy vết kiểm toán đến khi xóa tài khoản | Phụ huynh (đầy đủ); `child-view` **ẩn `ip` và `actor_id`** | Chỉ đọc qua API; tự động ghi mọi thao tác nhạy cảm |
+| **Bộ đệm cục bộ (`agent_cache.db`)** | `policy_cache`, `quota_state`, `event_queue`, `recent_blocks` | Thực thi khi mất mạng và hiển thị lý do chặn gần nhất | Xóa ngay khi nhận `purge_cache` / `uninstall` (hoặc quá 90 ngày) | Chỉ `SYSTEM` & `Administrators` trên máy (ACL `icacls`) | Bảo vệ thư mục bằng ACL; tự dọn khi có lệnh xóa |
 
 ---
 
-## 2. Chuẩn tối thiểu dữ liệu sự kiện & Danh mục không thu thập (NT2)
+## 2. Chuẩn tối thiểu dữ liệu sự kiện & Danh mục không thu thập 
 
 - **Lược đồ sự kiện gửi từ Agent lên Server** chỉ gồm đúng **7 trường dữ liệu** (`ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id`) kèm khóa kỹ thuật `event_id` (`idempotency_key` chống ghi trùng khi đồng bộ ngoại tuyến). Trường `type` chỉ nhận 9 giá trị định sẵn: `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request`, `override_granted`.
 - **Dữ liệu tuyệt đối không thu thập (Danh mục cấm):**
@@ -33,7 +33,7 @@ Mọi trường dữ liệu lưu trữ trên `OGK-Server` và `OGK-Agent` đều
 
 ---
 
-## 3. Đồng thuận pháp lý & Cơ chế xóa dữ liệu hai đầu (Nghị định 13/2023/NĐ-CP)
+## 3. Đồng thuận pháp lý & Cơ chế xóa dữ liệu hai đầu
 
 1. **Điểm kiểm soát đồng thuận:** Agent không thể gửi dữ liệu nếu chưa được phụ huynh chủ động tạo **mã ghép đôi 8 ký tự** (hiệu lực 10 phút, dùng một lần) trên Dashboard; thời điểm xác nhận được ghi vào `AuditLog`.
 2. **Tự động hủy dữ liệu sau 90 ngày:** Tác vụ nền `retention_job` định kỳ xóa các bản ghi `Event` có `ts` quá 90 ngày.
