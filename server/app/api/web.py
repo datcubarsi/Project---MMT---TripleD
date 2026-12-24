@@ -23,6 +23,7 @@ from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.command import ChildRequest
 from app.models.device import Device
 from app.models.event import Event
+from app.models.task import RewardTask
 from app.models.user import AuthSession, Role, User
 from app.security.deps import client_ip, hash_token, require_csrf, require_role
 from app.security.ownership import child_for_reader
@@ -275,6 +276,34 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
     ]
     pending_count = sum(1 for r in reqs_vm if r["status"] == "pending")
 
+    tasks_db = db.scalars(
+        select(RewardTask)
+        .where(RewardTask.child_id == child.id)
+        .order_by(desc(RewardTask.created_at))
+        .limit(50)
+    ).all()
+    tasks_vm = [
+        {
+            "id": t.id,
+            "child_id": child.id,
+            "title": t.title,
+            "reward_minutes": int(t.reward_minutes or 0),
+            "status": t.status,
+            "child_note": t.child_note,
+            "created_at_str": _fmt_dt(t.created_at),
+            "completed_at_str": _fmt_dt(t.completed_at) if t.completed_at else None,
+            "decided_at_str": _fmt_dt(t.decided_at) if t.decided_at else None,
+        }
+        for t in tasks_db
+    ]
+    pending_tasks_count = sum(1 for t in tasks_vm if t["status"] == "completed_pending")
+    today_start = datetime.combine(utcnow().date(), datetime.min.time())
+    bonus_min = sum(
+        int(t.reward_minutes or 0)
+        for t in tasks_db
+        if t.status == "rewarded" and t.decided_at is not None and t.decided_at >= today_start
+    )
+
     age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
     daily_limit_min = defaults_for_age_group(age_group)["daily_limit_min"]
 
@@ -289,7 +318,7 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "locked": any_locked,
         "paused": False,
         "paused_until": None,
-        "bonus_min": 0,
+        "bonus_min": bonus_min,
         "used_today_sec": used_today_sec,
         "used_today_str": _fmt_sec(used_today_sec),
         "daily_limit_min": daily_limit_min,
@@ -299,8 +328,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "devices": devices_vm,
         "requests": reqs_vm,
         "pending_count": pending_count,
-        "tasks": [],
-        "pending_tasks_count": 0,
+        "tasks": tasks_vm,
+        "pending_tasks_count": pending_tasks_count,
         "reflection": _REFLECTIONS.get(child.id),
         "category_split": [],
     }
@@ -547,6 +576,46 @@ def _format_audit_entry(
         fmt = str(new.get("format") or "").upper()
         detail = f"Đã tải báo cáo hoạt động (tệp {fmt})" if fmt else "Đã tải báo cáo hoạt động"
 
+    elif action == "task.create":
+        action_label = "Giao nhiệm vụ"
+        badge_class = "tinted-indigo"
+        title = new.get("title") or "nhiệm vụ mới"
+        mins = new.get("reward_minutes")
+        detail = f'Giao nhiệm vụ "{title}" (thưởng +{mins} phút)' if mins else f'Giao nhiệm vụ "{title}"'
+
+    elif action == "task.complete":
+        action_label = "Hoàn thành nhiệm vụ"
+        badge_class = "tinted-amber"
+        title = new.get("title") or "nhiệm vụ"
+        note = new.get("child_note")
+        detail = f'Báo hoàn thành nhiệm vụ "{title}"'
+        if note:
+            detail += f' — "{note}"'
+
+    elif action == "task.decided":
+        decision = new.get("decision")
+        title = new.get("title") or "nhiệm vụ"
+        mins = new.get("reward_minutes")
+        pushed = new.get("pushed")
+        if decision == "approved":
+            action_label = "Thưởng nhiệm vụ"
+            badge_class = "tinted-emerald"
+            detail = f'Xác nhận hoàn thành "{title}" và thưởng +{mins} phút' if mins else f'Xác nhận hoàn thành "{title}"'
+            if pushed is True:
+                detail += " (đã gửi xuống máy)"
+            elif pushed is False:
+                detail += " (chờ máy kết nối mạng)"
+        else:
+            action_label = "Làm lại nhiệm vụ"
+            badge_class = "tinted-rose"
+            detail = f'Chưa đạt nhiệm vụ "{title}", gửi lại để con hoàn thiện'
+
+    elif action == "task.delete":
+        action_label = "Xóa nhiệm vụ"
+        badge_class = "tinted-slate"
+        title = old.get("title") or "nhiệm vụ"
+        detail = f'Đã xóa nhiệm vụ "{title}"'
+
     elif action == "data.delete_all":
         action_label = "Xóa dữ liệu"
         badge_class = "tinted-rose"
@@ -554,7 +623,7 @@ def _format_audit_entry(
 
     actor_user = users_map.get(row.actor_id) if row.actor_id else None
     if is_parent:
-        if action == "request.create":
+        if action in ("request.create", "task.complete"):
             if actor_user is None:
                 actor_label = f"{child_name} (trên máy tính)"
             elif actor_user.role == Role.child_view.value:
@@ -574,7 +643,7 @@ def _format_audit_entry(
         else:
             ip_label = "Không rõ"
     else:
-        actor_label = "Em" if action == "request.create" else "Bố/Mẹ"
+        actor_label = "Em" if action in ("request.create", "task.complete") else "Bố/Mẹ"
         ip_label = ""
 
     return {

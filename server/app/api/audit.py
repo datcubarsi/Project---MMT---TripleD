@@ -15,6 +15,7 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 # Những hành động liên quan đến luật/quyền của trẻ, hiển thị cho trẻ
 CHILD_VISIBLE_ACTIONS = (
     "policy.update", "command.create", "request.create", "request.decided",
+    "task.create", "task.complete", "task.decided", "task.delete",
     "device.enroll", "device.revoke", "data.delete_all", "report.export",
 )
 
@@ -45,5 +46,5 @@ def child_rules_log(child_id: str, limit: int = Query(50, ge=1, le=200), offset:
         return [_full(r) for r in rows]
     # Bản dành cho trẻ: bỏ IP và id tài khoản, chỉ nói 'Phụ huynh' / 'Em'
     return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "action": r.action,
-             "by": "Con" if r.action == "request.create" else "Phụ huynh", "old": r.old_value, "new": r.new_value}
+             "by": "Con" if r.action in ("request.create", "task.complete") else "Phụ huynh", "old": r.old_value, "new": r.new_value}
             for r in rows]
