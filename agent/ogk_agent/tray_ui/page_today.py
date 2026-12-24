@@ -62,6 +62,19 @@ class TodayPage(tk.Frame):
             font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
         ).pack(side=tk.RIGHT, padx=(10, 0))
 
+        self.task_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner=th["accent"], radius=18, pad_x=18, pad_y=12)
+        tr = self.task_banner.body
+        task_left = tk.Frame(tr, bg=th["accent"])
+        task_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(task_left, text="📬  HỘP THƯ CÓ THÔNG BÁO MỚI", font=(FONT_FAMILY, 8, "bold"), fg="#e0e7ff", bg=th["accent"]).pack(anchor="w")
+        self.lbl_task_banner = tk.Label(task_left, text="", font=(FONT_FAMILY, 10, "bold"), fg="#ffffff", bg=th["accent"], anchor="w")
+        self.lbl_task_banner.pack(anchor="w")
+        PillButton(
+            tr, text="Mở hộp thư", command=lambda: self._on_open_request("inbox", ""),
+            bg_outer=th["accent"], bg_fill="#ffffff", bg_hover="#eef2ff", fg=th["accent"],
+            font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
+        ).pack(side=tk.RIGHT, padx=(10, 0))
+
         self.hdr = tk.Frame(self, bg=th["bg"])
         self.hdr.pack(fill=tk.X, pady=(4, 14))
         hdr_left = tk.Frame(self.hdr, bg=th["bg"])
@@ -79,11 +92,12 @@ class TodayPage(tk.Frame):
             font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["bg"],
         ).pack(anchor="w")
 
-        PillButton(
-            self.hdr, text="🕒  Xin thêm giờ / Báo chặn nhầm", command=lambda: self._on_open_request("more_time", ""),
+        self.btn_open_inbox = PillButton(
+            self.hdr, text="📬  Hộp thư & Xin thêm giờ", command=lambda: self._on_open_request("more_time", ""),
             bg_outer=th["bg"], bg_fill=th["accent"], bg_hover=th["accent_hover"], fg="#ffffff",
             font=(FONT_FAMILY, 10, "bold"), pad_x=18, height=42,
-        ).pack(side=tk.RIGHT, anchor="s", pady=(0, 4))
+        )
+        self.btn_open_inbox.pack(side=tk.RIGHT, anchor="s", pady=(0, 4))
 
         grid = tk.Frame(self, bg=th["bg"])
         grid.pack(fill=tk.BOTH, expand=True)
@@ -273,7 +287,12 @@ class TodayPage(tk.Frame):
         sub = "Nhìn ra xa 6m trong 20 giây!" if self._break_mode else f"Cứ {self._preset_min}p nhìn xa 20 giây"
         c.create_text(112, 136, text=sub, fill="#a7f3d0" if self._break_mode else "#94a3b8", font=(FONT_FAMILY, 9))
 
-    def render(self, status: dict[str, Any], policy: dict[str, Any]) -> None:
+    def render(
+        self,
+        status: dict[str, Any],
+        policy: dict[str, Any],
+        tasks: list[dict[str, Any]] | None = None,
+    ) -> None:
         th = self.t
         q = status.get("quota") or {}
         dev_name = status.get("device_name") or "bé ngoan"
@@ -286,6 +305,17 @@ class TodayPage(tk.Frame):
             self.lock_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
         else:
             self.lock_banner.pack_forget()
+
+        unread_tasks = sum(1 for t in (tasks or []) if t.get("status") in ("assigned", "rejected"))
+        if unread_tasks > 0:
+            self.lbl_task_banner.configure(
+                text=f"Bố/Mẹ vừa gửi {unread_tasks} nhiệm vụ thưởng giờ cho em — mở hộp thư để xem và phản hồi nhé!"
+            )
+            self.task_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+            self.btn_open_inbox.set_text(f"📬  Hộp thư & Xin thêm giờ ({unread_tasks})")
+        else:
+            self.task_banner.pack_forget()
+            self.btn_open_inbox.set_text("📬  Hộp thư & Xin thêm giờ")
 
         used = int(q.get("used_today_sec", 0))
         limit = int(q.get("limit_sec", 0))

@@ -47,7 +47,7 @@ __all__ = [
 
 TAB_TITLES = (
     "Hôm nay em đã dùng gì",
-    "Xin thêm giờ / Chặn nhầm",
+    "Hộp thư / Xin thêm giờ",
     "Minh bạch & Nhật ký luật",
 )
 
@@ -132,7 +132,7 @@ class TransparencyWindow:
             return data
 
     def _schedule_auto_refresh(self) -> None:
-        self.root.after(15000, self._on_auto_refresh)
+        self.root.after(5000, self._on_auto_refresh)
 
     def _on_auto_refresh(self) -> None:
         self.refresh_all()
@@ -241,7 +241,10 @@ class TransparencyWindow:
         self.scroll.canvas.yview_moveto(0.0)
 
     def _open_request_tab(self, req_type: str, prefill_domain: str = "") -> None:
-        self.page_requests.set_req_type(req_type, prefill_domain=prefill_domain)
+        if req_type == "inbox":
+            self.page_requests.set_inbox_filter("parent_task")
+        else:
+            self.page_requests.set_req_type(req_type, prefill_domain=prefill_domain)
         self._select_tab(1)
 
     def _close_theme_menu(self) -> None:
@@ -354,7 +357,12 @@ class TransparencyWindow:
         else:
             self.badge_conn.set_text_and_colors("● Ngoại tuyến", bg_outer=th["nav_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
 
-        self.page_today.render(status, policy)
+        unread_tasks = sum(1 for t in self._last_tasks if t.get("status") in ("assigned", "rejected"))
+        if len(self._tab_buttons) > 1:
+            tab1_label = f"Hộp thư / Xin thêm giờ ({unread_tasks})" if unread_tasks > 0 else "Hộp thư / Xin thêm giờ"
+            self._tab_buttons[1].set_text(tab1_label)
+
+        self.page_today.render(status, policy, self._last_tasks)
         self.page_requests.render(self._last_requests, policy.get("recent_blocks") or [], self._last_tasks)
         self.page_rules.render(policy)
 
