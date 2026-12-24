@@ -80,6 +80,7 @@ class ServerClient:
         self.cred_store = cred_store
         self._lock = threading.RLock()
         self._creds: DeviceCredentials | None = self.cred_store.load()
+        self.last_enrolled_age_group: str | None = None
 
         if transport is None:
             ssl_ctx = build_ssl_context(verify_tls=config.verify_tls)
@@ -143,6 +144,7 @@ class ServerClient:
         with self._lock:
             self._creds = creds
             self.cred_store.save(creds)
+            self.last_enrolled_age_group = data.get("age_group")
         self.config.save_overrides()
         log.info("Ghép đôi thành công thiết bị %s (child=%s)", creds.device_id, creds.child_id)
         return creds

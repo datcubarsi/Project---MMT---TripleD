@@ -5,6 +5,8 @@ import tkinter as tk
 from typing import Any, Callable
 
 from ogk_agent.tray_ui.theme import (
+    AGE_GROUP_DEFAULTS,
+    AGE_GROUP_LABELS,
     CATEGORY_LABELS,
     DAY_NAMES,
     FONT_FAMILY,
@@ -112,9 +114,13 @@ class TransparencyRulesPage(tk.Frame):
     def render(self, policy: dict[str, Any]) -> None:
         th = self.t
         pdata = policy.get("data") or {}
+        age_group = policy.get("age_group") or "9-11"
+        age_label = policy.get("age_label") or AGE_GROUP_LABELS.get(age_group, "9 – 11 tuổi")
+        daily_min = policy.get("daily_limit_min") or AGE_GROUP_DEFAULTS.get(age_group, {}).get("daily_limit_min", 90)
         _clear(self.sched_box)
         badges = tk.Frame(self.sched_box, bg=th["card_bg"])
         badges.pack(fill=tk.X, pady=(0, 8))
+        PillBadge(badges, text=f"{age_label} ({daily_min}p/ngày)", bg_outer=th["card_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=24).pack(side=tk.LEFT, padx=(0, 6))
         PillBadge(badges, text=f"Ngày thường: {format_duration(int(pdata.get('quota_weekday_min', 90)) * 60)}", bg_outer=th["card_bg"], bg_fill=th["indigo_bg"], fg=th["indigo_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=24).pack(side=tk.LEFT, padx=(0, 6))
         PillBadge(badges, text=f"Cuối tuần: {format_duration(int(pdata.get('quota_weekend_min', 180)) * 60)}", bg_outer=th["card_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=24).pack(side=tk.LEFT)
 

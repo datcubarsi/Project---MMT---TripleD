@@ -8,6 +8,8 @@ from typing import Any, Callable
 from PIL import ImageTk
 
 from ogk_agent.tray_ui.theme import (
+    AGE_GROUP_DEFAULTS,
+    AGE_GROUP_LABELS,
     CATEGORY_LABELS,
     FONT_FAMILY,
     LOCK_REASON_LABELS,
@@ -296,7 +298,11 @@ class TodayPage(tk.Frame):
         th = self.t
         q = status.get("quota") or {}
         dev_name = status.get("device_name") or "bé ngoan"
-        self.badge_top.set_text_and_colors(f"Góc nhìn minh bạch của {dev_name}", bg_outer=th["bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
+        age_group = status.get("age_group") or policy.get("age_group") or "9-11"
+        age_label = status.get("age_label") or policy.get("age_label") or AGE_GROUP_LABELS.get(age_group, "")
+        daily_min = status.get("daily_limit_min") or policy.get("daily_limit_min") or AGE_GROUP_DEFAULTS.get(age_group, {}).get("daily_limit_min")
+        age_txt = f" · {age_label}" if age_label else ""
+        self.badge_top.set_text_and_colors(f"Góc nhìn minh bạch của {dev_name}{age_txt}", bg_outer=th["bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
 
         if q.get("locked"):
             reason = q.get("lock_reason", "")
@@ -323,7 +329,13 @@ class TodayPage(tk.Frame):
         frac = (used / limit) if limit > 0 else 0.0
 
         self.lbl_used_big.configure(text=format_duration(used))
-        self.lbl_limit_right.configure(text=f"Hạn mức {format_duration(limit)}" if limit > 0 else "Chưa đặt hạn mức")
+        if limit > 0:
+            limit_txt = f"Hạn mức {format_duration(limit)}"
+            if daily_min:
+                limit_txt += f" (nhóm {age_label}: {daily_min}p/ngày)"
+        else:
+            limit_txt = "Chưa đặt hạn mức"
+        self.lbl_limit_right.configure(text=limit_txt)
         if q.get("locked") or (limit > 0 and rem <= 0):
             bar_color = "#e11d48"
             self.badge_remaining.set_text_and_colors("Đã hết giờ", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])

@@ -96,3 +96,117 @@ def test_api_rejects_blocking_nt6_domain_with_422(parent_client: TestClient):
         json={"blocked_domains": ["tongdai111.vn"]},
     )
     assert res.status_code == 422
+
+
+def test_age_group_ranges_match_between_server_and_agent(tmp_path):
+    """4 nhóm tuổi (6-8, 9-11, 12-14, 15-17) đồng bộ hạn mức + preset web/app/lịch giữa Server và Agent."""
+    from datetime import datetime
+    from app.api.web import AGE_GROUP_LABELS as SRV_LABELS
+    from app.services.policy_service import (
+        AGE_GROUP_DEFAULTS as SRV_DEFAULTS,
+        AGE_GROUP_POLICY_PRESETS as SRV_PRESETS,
+        default_policy_data as srv_default_policy_data,
+    )
+    from ogk_agent.enforcer.policy import (
+        AGE_GROUP_DEFAULTS as AGT_DEFAULTS,
+        AGE_GROUP_LABELS as AGT_LABELS,
+        AGE_GROUP_POLICY_PRESETS as AGT_PRESETS,
+        VALID_AGE_GROUPS,
+        default_policy_data,
+    )
+    from ogk_agent.tray_ui.theme import AGE_GROUP_DEFAULTS as UI_DEFAULTS, AGE_GROUP_LABELS as UI_LABELS
+
+    assert VALID_AGE_GROUPS == ("6-8", "9-11", "12-14", "15-17")
+    assert SRV_DEFAULTS == AGT_DEFAULTS == UI_DEFAULTS
+    assert SRV_LABELS == AGT_LABELS == UI_LABELS
+    assert SRV_PRESETS == AGT_PRESETS
+
+    expected_quotas = {
+        "6-8": (60, 120),
+        "9-11": (90, 180),
+        "12-14": (120, 180),
+        "15-17": (150, 240),
+    }
+
+    device_id = "dev-age-001"
+    child_id = "child-age-001"
+    device_key_hex = derive_device_key(device_id).hex()
+    mon_dt = datetime(2026, 12, 14, 10, 0)
+
+    for age_grp, (exp_wd, exp_we) in expected_quotas.items():
+        d = default_policy_data(age_grp)
+        assert d == srv_default_policy_data(age_grp)
+        assert SRV_DEFAULTS[age_grp]["daily_limit_min"] == exp_wd
+        assert d["quota_weekday_min"] == exp_wd
+        assert d["quota_weekend_min"] == exp_we
+
+        cache = SQLiteCache(tmp_path / f"age_{age_grp}.db")
+        try:
+            enf = PolicyEnforcer(cache, age_group=age_grp)
+            assert enf.age_group == age_grp
+            assert enf.daily_limit_min == exp_wd
+            assert enf.daily_quota_sec(mon_dt) == exp_wd * 60
+
+            sig = sign_policy(device_id, child_id, 2, d)
+            assert enf.apply_remote_policy(
+                {
+                    "up_to_date": False,
+                    "child_id": child_id,
+                    "age_group": age_grp,
+                    "version": 2,
+                    "data": d,
+                    "signature": sig,
+                },
+                device_key_hex,
+            )
+
+            enf2 = PolicyEnforcer(cache)
+            assert enf2.load_cached(device_key_hex) is True
+            assert enf2.age_group == age_grp
+            assert enf2.daily_limit_min == exp_wd
+            assert enf2.data["blocked_categories"] == SRV_PRESETS[age_grp]["blocked_categories"]
+            assert enf2.data["category_budgets_min"] == SRV_PRESETS[age_grp]["category_budgets_min"]
+            assert enf2.data["apps"] == SRV_PRESETS[age_grp]["apps"]
+        finally:
+            cache.close()
+
+
+def test_age_group_web_app_schedule_differentiation(tmp_path):
+    """Phân hóa rõ mức chặn web/app và khung giờ giữa 6-8, 9-11, 12-14 và 15-17."""
+    from ogk_agent.enforcer.policy import default_policy_data
+
+    p68 = default_policy_data("6-8")
+    p911 = default_policy_data("9-11")
+    p1214 = default_policy_data("12-14")
+    p1517 = default_policy_data("15-17")
+
+    assert p68["blocked_categories"] == ["social_media", "inappropriate", "games"]
+    assert p68["category_budgets_min"] == {"entertainment": 30}
+    assert [a["name"] for a in p68["apps"]] == ["discord.exe", "roblox.exe", "steam.exe"]
+    assert p68["schedule"][0][39] == "1" and p68["schedule"][0][40] == "0"  # T2-T6 tới 20:00
+
+    assert p911["blocked_categories"] == ["social_media", "inappropriate"]
+    assert p911["category_budgets_min"] == {}
+    assert p911["apps"] == []
+    assert p911["schedule"][0][41] == "1" and p911["schedule"][0][42] == "0"  # T2-T6 tới 21:00
+
+    assert p1214["blocked_categories"] == ["social_media", "inappropriate"]
+    assert p1214["category_budgets_min"] == {"games": 45, "entertainment": 60}
+    assert [a["name"] for a in p1214["apps"]] == ["steam.exe"]
+    assert p1214["schedule"][0][13] == "1" and p1214["schedule"][0][44] == "0"  # T2-T6: 06:30-22:00
+
+    assert p1517["blocked_categories"] == ["inappropriate"]
+    assert p1517["category_budgets_min"] == {"social_media": 45, "games": 60, "entertainment": 90}
+    assert p1517["apps"] == []
+    assert p1517["schedule"][0][12] == "1" and p1517["schedule"][0][46] == "0"  # T2-T6: 06:00-23:00
+
+    cache = SQLiteCache(tmp_path / "switch_age.db")
+    try:
+        enf = PolicyEnforcer(cache, age_group="6-8")
+        assert enf.data["blocked_categories"] == p68["blocked_categories"]
+        enf.set_age_group("12-14", reset_defaults=True)
+        assert enf.data["quota_weekday_min"] == 120
+        assert enf.data["category_budgets_min"] == {"games": 45, "entertainment": 60}
+        assert [a["name"] for a in enf.data["apps"]] == ["steam.exe"]
+    finally:
+        cache.close()

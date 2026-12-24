@@ -417,6 +417,7 @@ class AgentRuntime:
         self.push_notification("Thiết bị đã được gỡ", "Phụ huynh đã gỡ liên kết thiết bị này khỏi OpenPact.")
         self.cred_store.clear()
         self.cache.clear_policy()
+        self.policy.set_age_group(None, reset_defaults=True)
         self._stop_event.set()
 
     # ---------- Dữ liệu cho Tray UI / Transparency ----------
@@ -431,6 +432,9 @@ class AgentRuntime:
             "device_id": creds.device_id if creds else None,
             "child_id": creds.child_id if creds else None,
             "device_name": creds.device_name if creds else None,
+            "age_group": self.policy.age_group,
+            "age_label": self.policy.age_label,
+            "daily_limit_min": self.policy.daily_limit_min,
             "server_url": creds.server_url if creds else self.config.server_url,
             "online": self.heartbeat.online or self.websocket.connected,
             "ws_connected": self.websocket.connected,
@@ -443,6 +447,9 @@ class AgentRuntime:
         return {
             "version": self.policy.version,
             "updated_at": self.policy.updated_at,
+            "age_group": self.policy.age_group,
+            "age_label": self.policy.age_label,
+            "daily_limit_min": self.policy.daily_limit_min,
             "data": self.policy.data,
             "recent_blocks": self.cache.list_recent_blocks(limit=30),
         }
@@ -620,6 +627,12 @@ def main(argv: list[str] | None = None) -> int:
         client = ServerClient(cfg, store)
         try:
             creds = client.enroll_claim(ns.code, device_name=ns.name, server_url=ns.server)
+            if client.last_enrolled_age_group:
+                cache = SQLiteCache(cfg.db_path)
+                try:
+                    cache.set_meta("age_group", client.last_enrolled_age_group)
+                finally:
+                    cache.close()
             print(f"Ghép đôi thành công! device_id={creds.device_id} | child_id={creds.child_id}")
             return 0
         except httpx.HTTPStatusError as exc:

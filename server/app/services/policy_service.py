@@ -11,10 +11,10 @@ from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.policy import Policy
 
 AGE_GROUP_DEFAULTS: dict[str, dict[str, int]] = {
-    "6-8": {"daily_limit_min": 60, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "6-8": {"daily_limit_min": 60, "quota_weekday_min": 60, "quota_weekend_min": 120},
     "9-11": {"daily_limit_min": 90, "quota_weekday_min": 90, "quota_weekend_min": 180},
-    "12-14": {"daily_limit_min": 120, "quota_weekday_min": 90, "quota_weekend_min": 180},
-    "15-17": {"daily_limit_min": 150, "quota_weekday_min": 120, "quota_weekend_min": 180},
+    "12-14": {"daily_limit_min": 120, "quota_weekday_min": 120, "quota_weekend_min": 180},
+    "15-17": {"daily_limit_min": 150, "quota_weekday_min": 150, "quota_weekend_min": 240},
 }
 
 
@@ -48,12 +48,64 @@ def always_allowed_domains() -> tuple[str, ...]:
     return tuple(sorted(set(_BUILTIN_ALWAYS_ALLOWED) | set(extra)))
 
 
-def _default_schedule() -> list[str]:
+def _schedule_window(wd_start: int, wd_end: int, we_start: int, we_end: int) -> list[str]:
     def day(first: int, last: int) -> str:  # 48 khe 30 phút; '1' = được dùng máy
         return "".join("1" if first <= i < last else "0" for i in range(48))
 
-    weekday, weekend = day(14, 42), day(14, 44)  # T2-T6: 07:00-21:00; T7-CN: 07:00-22:00
-    return [weekday] * 5 + [weekend] * 2
+    return [day(wd_start, wd_end)] * 5 + [day(we_start, we_end)] * 2
+
+
+def _default_schedule() -> list[str]:
+    return _schedule_window(14, 42, 14, 44)  # T2-T6: 07:00-21:00; T7-CN: 07:00-22:00
+
+
+AGE_GROUP_POLICY_PRESETS: dict[str, dict] = {
+    "6-8": {
+        "schedule": _schedule_window(14, 40, 14, 42),  # 07:00-20:00 / 07:00-21:00
+        "app_mode": "blocklist",
+        "apps": [
+            {"name": "discord.exe", "sha256": None},
+            {"name": "roblox.exe", "sha256": None},
+            {"name": "steam.exe", "sha256": None},
+        ],
+        "blocked_categories": ["social_media", "inappropriate", "games"],
+        "category_budgets_min": {"entertainment": 30},
+    },
+    "9-11": {
+        "schedule": _schedule_window(14, 42, 14, 44),  # 07:00-21:00 / 07:00-22:00
+        "app_mode": "blocklist",
+        "apps": [],
+        "blocked_categories": ["social_media", "inappropriate"],
+        "category_budgets_min": {},
+    },
+    "12-14": {
+        "schedule": _schedule_window(13, 44, 13, 45),  # 06:30-22:00 / 06:30-22:30
+        "app_mode": "blocklist",
+        "apps": [{"name": "steam.exe", "sha256": None}],
+        "blocked_categories": ["social_media", "inappropriate"],
+        "category_budgets_min": {"games": 45, "entertainment": 60},
+    },
+    "15-17": {
+        "schedule": _schedule_window(12, 46, 12, 47),  # 06:00-23:00 / 06:00-23:30
+        "app_mode": "blocklist",
+        "apps": [],
+        "blocked_categories": ["inappropriate"],
+        "category_budgets_min": {"social_media": 45, "games": 60, "entertainment": 90},
+    },
+}
+
+
+def age_group_policy_preset(age_group: str | None) -> dict:
+    """Trả về bản sao preset web/app/lịch mặc định theo nhóm tuổi."""
+    key = age_group if age_group in AGE_GROUP_POLICY_PRESETS else DEFAULT_AGE_GROUP
+    preset = AGE_GROUP_POLICY_PRESETS[key]
+    return {
+        "schedule": list(preset["schedule"]),
+        "app_mode": preset["app_mode"],
+        "apps": [dict(app) for app in preset["apps"]],
+        "blocked_categories": list(preset["blocked_categories"]),
+        "category_budgets_min": dict(preset["category_budgets_min"]),
+    }
 
 
 class AppRule(BaseModel):
@@ -131,9 +183,15 @@ class PolicyData(BaseModel):
 
 def default_policy_data(age_group: str | None = None) -> dict:
     d = defaults_for_age_group(age_group)
+    p = age_group_policy_preset(age_group)
     return PolicyData(
         quota_weekday_min=d["quota_weekday_min"],
         quota_weekend_min=d["quota_weekend_min"],
+        schedule=p["schedule"],
+        app_mode=p["app_mode"],
+        apps=p["apps"],
+        blocked_categories=p["blocked_categories"],
+        category_budgets_min=p["category_budgets_min"],
     ).model_dump()
 
 

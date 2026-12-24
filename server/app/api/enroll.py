@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db, utcnow
-from app.models.child import Child
+from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.device import Device, DeviceToken, EnrollCode
 from app.models.user import User
 from app.security.deps import client_ip, hash_token, require_csrf, require_role
@@ -85,12 +85,15 @@ def claim(body: ClaimIn, request: Request, db: Session = Depends(get_db)):
     db.add(device)
     db.flush()
     tokens = issue_token_pair(db, device.id)
+    child = db.get(Child, device.child_id)
+    age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
     write_audit(db, action="device.enroll", ip=ip, actor_id=ec.parent_id, target=f"child:{ec.child_id}",
                 new={"device_id": device.id, "device_name": device.name, "consent_by": ec.parent_id})
     db.commit()
     return {
         "device_id": device.id,
         "child_id": device.child_id,
+        "age_group": age_group,
         **tokens,
         "device_key": derive_device_key(device.id).hex(),  # chỉ trao một lần qua TLS; agent cất bằng DPAPI
         "server_time": now.isoformat() + "Z",

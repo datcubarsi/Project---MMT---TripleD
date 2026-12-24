@@ -20,11 +20,18 @@
     {% for key, lbl in age_group_labels.items() %}
     {% set active = c.age_group == key %}
     {% set d = age_group_defaults[key] %}
+    {% set p = age_group_presets[key] %}
     <div class="pro-card rounded-3xl p-5 flex flex-col justify-between {{ 'ring-2 ring-indigo-600' if active else '' }}">
       <div>
         <h2 class="text-base font-extrabold text-slate-900 mt-1">{{ lbl }}</h2>
         <p class="text-xs text-slate-500 mt-1.5 tabular-nums">Hằng ngày: <strong class="text-slate-700">{{ d.daily_limit_min }}p</strong></p>
         <p class="text-[11px] text-slate-400 mt-0.5 tabular-nums">T2–T6: {{ d.quota_weekday_min }}p · T7–CN: {{ d.quota_weekend_min }}p</p>
+        <div class="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">
+          <p><span class="text-slate-400">Giờ:</span> {{ p.schedule_summary }}</p>
+          <p><span class="text-slate-400">Chặn web:</span> {{ p.web_blocked_summary }}</p>
+          <p><span class="text-slate-400">Hạn mức mục:</span> {{ p.web_budget_summary }}</p>
+          <p><span class="text-slate-400">Chặn app:</span> {{ p.apps_summary }}</p>
+        </div>
       </div>
       <button type="button" onclick="updateChildAgeGroup('{{ c.id }}', '{{ key }}')"
         class="pro-btn {{ 'pro-btn-primary' if active else 'pro-btn-ghost' }} w-full py-2 text-xs mt-4">

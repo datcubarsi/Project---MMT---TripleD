@@ -10,6 +10,20 @@ FONT_FAMILY = "Segoe UI"
 
 DAY_NAMES = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
 
+AGE_GROUP_LABELS = {
+    "6-8": "6 – 8 tuổi",
+    "9-11": "9 – 11 tuổi",
+    "12-14": "12 – 14 tuổi",
+    "15-17": "15 – 17 tuổi",
+}
+
+AGE_GROUP_DEFAULTS = {
+    "6-8": {"daily_limit_min": 60, "quota_weekday_min": 60, "quota_weekend_min": 120},
+    "9-11": {"daily_limit_min": 90, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "12-14": {"daily_limit_min": 120, "quota_weekday_min": 120, "quota_weekend_min": 180},
+    "15-17": {"daily_limit_min": 150, "quota_weekday_min": 150, "quota_weekend_min": 240},
+}
+
 CATEGORY_LABELS = {
     "education": "Giáo dục & Học tập",
     "entertainment": "Giải trí",

@@ -105,12 +105,16 @@ def test_tray_ui_helpers_and_local_ipc_server(make_agent_config):
     try:
         with httpx.Client(base_url=f"http://127.0.0.1:{ipc_port}", timeout=3.0) as hc:
             st = hc.get("/status")
-            assert st.status_code == 200 and "quota" in st.json()
+            assert st.status_code == 200
+            st_json = st.json()
+            assert "quota" in st_json
+            assert st_json["age_group"] == "9-11" and st_json["daily_limit_min"] == 90
 
             pol = hc.get("/policy")
             assert pol.status_code == 200
             pol_json = pol.json()
             assert "data" in pol_json and "recent_blocks" in pol_json
+            assert pol_json["age_group"] == "9-11" and pol_json["daily_limit_min"] == 90
             assert "quota_weekday_min" in pol_json["data"]
 
             rt.push_notification("Nhắc nghỉ mắt", "Nghỉ 20 giây nhé")
@@ -209,3 +213,27 @@ def test_reward_tasks_dashboard_audit_and_rbac(parent_client: TestClient):
 
     rep_page = parent_client.get(f"/parent/reports?child_id={child['id']}")
     assert rep_page.status_code == 200 and "Giao nhiệm vụ" in rep_page.text and "Thưởng nhiệm vụ" in rep_page.text
+
+
+def test_dashboard_pact_presets_and_overview_dynamic_quota(parent_client):
+    """Trang Hiệp ước hiển thị preset web/app 4 nhóm tuổi và Tổng quan hiển thị đúng hạn mức thực tế (kể cả khi sửa còn 3p)."""
+    from app.api.web import _fmt_min
+
+    c = parent_client.post("/children", json={"display_name": "Bé Bo", "age_group": "6-8"}).json()
+    pact = parent_client.get(f"/parent/pact?child_id={c['id']}")
+    assert pact.status_code == 200
+    assert "discord.exe, roblox.exe, steam.exe" in pact.text
+    assert "steam.exe" in pact.text
+    assert "07:00–20:00" in pact.text
+    assert "06:30–22:00" in pact.text
+    assert "06:00–23:00" in pact.text
+
+    # Đổi quota riêng (ví dụ 3p cho demo F1) -> /parent/overview cập nhật đúng theo policy thực tế
+    pol = parent_client.get(f"/policy/children/{c['id']}").json()["data"]
+    pol["quota_weekday_min"] = 3
+    pol["quota_weekend_min"] = 3
+    assert parent_client.put(f"/policy/children/{c['id']}", json=pol).status_code == 200
+
+    ov = parent_client.get("/parent/overview")
+    assert ov.status_code == 200
+    assert f"/ {_fmt_min(3)}" in ov.text

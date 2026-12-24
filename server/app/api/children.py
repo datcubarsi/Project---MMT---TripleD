@@ -17,7 +17,7 @@ from app.security.deps import client_ip, get_current_user, require_csrf, require
 from app.security.ownership import child_for_parent
 from app.security.passwords import hash_password
 from app.services.audit import write_audit
-from app.services.policy_service import apply_policy, defaults_for_age_group, get_or_create_policy
+from app.services.policy_service import age_group_policy_preset, apply_policy, defaults_for_age_group, get_or_create_policy
 
 router = APIRouter(prefix="/children", tags=["children"])
 
@@ -91,25 +91,40 @@ def update_child(child_id: str, body: ChildPatch, request: Request,
     child.age_group = body.age_group
 
     pol = get_or_create_policy(db, child.id, age_group=child.age_group)
-    d = defaults_for_age_group(child.age_group)
-    old_weekday = pol.data.get("quota_weekday_min")
-    old_weekend = pol.data.get("quota_weekend_min")
-    new_data = dict(pol.data)
-    new_data["quota_weekday_min"] = d["quota_weekday_min"]
-    new_data["quota_weekend_min"] = d["quota_weekend_min"]
+    old_snapshot = {
+        "age_group": old_age_group,
+        "quota_weekday_min": pol.data.get("quota_weekday_min"),
+        "quota_weekend_min": pol.data.get("quota_weekend_min"),
+        "blocked_categories": list(pol.data.get("blocked_categories", [])),
+        "category_budgets_min": dict(pol.data.get("category_budgets_min", {})),
+        "apps": [a.get("name") for a in pol.data.get("apps", []) if isinstance(a, dict)],
+    }
 
     policy_version = None
-    if old_weekday != d["quota_weekday_min"] or old_weekend != d["quota_weekend_min"]:
+    if old_age_group != child.age_group:
+        d = defaults_for_age_group(child.age_group)
+        preset = age_group_policy_preset(child.age_group)
+        new_data = dict(pol.data)
+        new_data["quota_weekday_min"] = d["quota_weekday_min"]
+        new_data["quota_weekend_min"] = d["quota_weekend_min"]
+        new_data["schedule"] = preset["schedule"]
+        new_data["app_mode"] = preset["app_mode"]
+        new_data["apps"] = preset["apps"]
+        new_data["blocked_categories"] = preset["blocked_categories"]
+        new_data["category_budgets_min"] = preset["category_budgets_min"]
         _, pol = apply_policy(db, child.id, new_data, user.id)
         policy_version = pol.version
 
+    new_snapshot = {
+        "age_group": child.age_group,
+        "quota_weekday_min": pol.data.get("quota_weekday_min"),
+        "quota_weekend_min": pol.data.get("quota_weekend_min"),
+        "blocked_categories": list(pol.data.get("blocked_categories", [])),
+        "category_budgets_min": dict(pol.data.get("category_budgets_min", {})),
+        "apps": [a.get("name") for a in pol.data.get("apps", []) if isinstance(a, dict)],
+    }
     write_audit(db, action="child.update", ip=client_ip(request), actor_id=user.id, target=f"child:{child.id}",
-                old={"age_group": old_age_group,
-                     "quota_weekday_min": old_weekday,
-                     "quota_weekend_min": old_weekend},
-                new={"age_group": child.age_group,
-                     "quota_weekday_min": d["quota_weekday_min"],
-                     "quota_weekend_min": d["quota_weekend_min"]})
+                old=old_snapshot, new=new_snapshot)
     db.commit()
     if policy_version is not None:
         notify_policy_changed(db, child.id, policy_version)

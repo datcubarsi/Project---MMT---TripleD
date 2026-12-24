@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.device import Device
 from app.models.user import User
 from app.security.deps import client_ip, require_csrf, require_role
@@ -11,7 +12,7 @@ from app.security.devices_auth import get_current_device
 from app.security.ownership import child_for_parent, child_for_reader
 from app.services.audit import write_audit
 from app.services.policy_service import (
-    PolicyData, apply_policy, effective_data, get_or_create_policy, mandatory_conflicts,
+    PolicyData, apply_policy, defaults_for_age_group, effective_data, get_or_create_policy, mandatory_conflicts,
 )
 from app.services.policy_signer import sign_policy
 from app.services.ws_manager import push_from_sync
@@ -61,9 +62,14 @@ def device_policy(version: int | None = None, device: Device = Depends(get_curre
     if version is not None and version == pol.version:
         return {"up_to_date": True, "version": pol.version}
     data = effective_data(pol.data)
+    child = db.get(Child, device.child_id)
+    age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
+    d_age = defaults_for_age_group(age_group)
     return {
         "up_to_date": False,
         "child_id": device.child_id,
+        "age_group": age_group,
+        "daily_limit_min": d_age["daily_limit_min"],
         "version": pol.version,
         "data": data,
         # agent tự dựng lại chuỗi chuẩn {"child_id","version","data"} (sort_keys, không khoảng trắng) rồi so HMAC

@@ -104,3 +104,83 @@ def test_e2e_token_rotation_and_device_revocation(live_server: str, make_agent_c
             runtime.stop()
     finally:
         parent_http.close()
+
+
+def test_e2e_age_group_range_sync_server_to_agent(live_server: str, make_agent_config):
+    """Kịch bản 7: Tạo/đổi nhóm tuổi (6-8 -> 12-14 -> 15-17) -> đồng bộ hạn mức + preset web/app tới Agent."""
+    parent_http, _child = _setup_parent_and_child(live_server, email="e2e_age@openpact.app")
+    try:
+        # 1. Tạo hồ sơ trẻ nhóm 6-8 tuổi (60p T2-T6, 120p T7-CN, chặn game + MXH + 18+, chặn app giải trí/game)
+        c68 = parent_http.post("/children", json={"display_name": "Bé Tí", "age_group": "6-8"})
+        assert c68.status_code == 201
+        child68 = c68.json()
+        assert child68["age_group"] == "6-8"
+        assert child68["daily_limit_min"] == 60
+        assert child68["quota_weekday_min"] == 60
+        assert child68["quota_weekend_min"] == 120
+
+        pol68 = parent_http.get(f"/policy/children/{child68['id']}").json()["data"]
+        assert pol68["blocked_categories"] == ["social_media", "inappropriate", "games"]
+        assert pol68["category_budgets_min"] == {"entertainment": 30}
+        assert [a["name"] for a in pol68["apps"]] == ["discord.exe", "roblox.exe", "steam.exe"]
+
+        # Thêm domain chặn tùy chỉnh để kiểm chứng được giữ nguyên khi đổi nhóm tuổi
+        pol68["blocked_domains"] = ["custom-ban.example"]
+        assert parent_http.put(f"/policy/children/{child68['id']}", json=pol68).status_code == 200
+
+        code = parent_http.post("/enroll/code", json={"child_id": child68["id"]}).json()["code"]
+        cfg = make_agent_config(server_url=live_server)
+        runtime = AgentRuntime(cfg)
+        try:
+            runtime.client.enroll_claim(code, device_name="PC-BeTi")
+            hb1 = runtime.heartbeat.beat_once()
+            assert hb1 is not None
+            assert runtime.policy.age_group == "6-8"
+            assert runtime.policy.daily_limit_min == 60
+            assert runtime.policy.data["quota_weekday_min"] == 60
+            assert runtime.policy.data["blocked_categories"] == ["social_media", "inappropriate", "games"]
+            assert [a["name"] for a in runtime.policy.data["apps"]] == ["discord.exe", "roblox.exe", "steam.exe"]
+            assert runtime.policy.data["blocked_domains"] == ["custom-ban.example"]
+            assert runtime.get_status_snapshot()["age_label"] == "6 – 8 tuổi"
+
+            # 2. Đổi sang 12-14 (120p T2-T6, 180p T7-CN, game 45p, giải trí 60p, chặn sẵn steam.exe)
+            p12 = parent_http.patch(f"/children/{child68['id']}", json={"age_group": "12-14"})
+            assert p12.status_code == 200
+            assert p12.json()["daily_limit_min"] == 120
+            assert p12.json()["quota_weekday_min"] == 120
+            assert p12.json()["quota_weekend_min"] == 180
+            runtime.heartbeat.beat_once()
+            assert runtime.policy.age_group == "12-14"
+            assert runtime.policy.daily_limit_min == 120
+            assert runtime.policy.data["quota_weekday_min"] == 120
+            assert runtime.policy.data["blocked_categories"] == ["social_media", "inappropriate"]
+            assert runtime.policy.data["category_budgets_min"] == {"games": 45, "entertainment": 60}
+            assert [a["name"] for a in runtime.policy.data["apps"]] == ["steam.exe"]
+            assert runtime.policy.data["blocked_domains"] == ["custom-ban.example"]
+
+            # 3. Đổi sang 15-17 (150p T2-T6, 240p T7-CN, mở rộng có budget MXH 45p / game 60p / giải trí 90p, bỏ app blocklist mặc định)
+            p15 = parent_http.patch(f"/children/{child68['id']}", json={"age_group": "15-17"})
+            assert p15.status_code == 200
+            assert p15.json()["daily_limit_min"] == 150
+            assert p15.json()["quota_weekday_min"] == 150
+            assert p15.json()["quota_weekend_min"] == 240
+            runtime.heartbeat.beat_once()
+            assert runtime.policy.age_group == "15-17"
+            assert runtime.policy.daily_limit_min == 150
+            assert runtime.policy.data["quota_weekday_min"] == 150
+            assert runtime.policy.data["blocked_categories"] == ["inappropriate"]
+            assert runtime.policy.data["category_budgets_min"] == {"social_media": 45, "games": 60, "entertainment": 90}
+            assert runtime.policy.data["apps"] == []
+            assert runtime.policy.data["blocked_domains"] == ["custom-ban.example"]
+            assert runtime.get_transparency_snapshot()["age_label"] == "15 – 17 tuổi"
+
+            # 4. Chỉnh quota riêng rồi gọi PATCH giữ nguyên age_group -> không bị reset đè cấu hình tùy chỉnh
+            custom_pol = dict(runtime.policy.data)
+            custom_pol["quota_weekday_min"] = 45
+            assert parent_http.put(f"/policy/children/{child68['id']}", json=custom_pol).status_code == 200
+            same_age = parent_http.patch(f"/children/{child68['id']}", json={"age_group": "15-17"})
+            assert same_age.status_code == 200 and same_age.json()["quota_weekday_min"] == 45
+        finally:
+            runtime.stop()
+    finally:
+        parent_http.close()

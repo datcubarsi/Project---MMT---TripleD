@@ -31,6 +31,7 @@ from app.services import report as report_svc
 from app.services.audit import write_audit
 from app.services.policy_service import (
     AGE_GROUP_DEFAULTS,
+    AGE_GROUP_POLICY_PRESETS,
     always_allowed_domains,
     defaults_for_age_group,
     effective_data,
@@ -146,6 +147,32 @@ def _initials(name: str) -> str:
     return "".join(w[0].upper() for w in parts[-2:]) or "C"
 
 
+def _slot_window_str(bits: str) -> str:
+    start = bits.find("1")
+    end = bits.rfind("1") + 1
+    if start < 0:
+        return "Khóa cả ngày"
+    return f"{start // 2:02d}:{30 if start % 2 else 0:02d}–{end // 2:02d}:{30 if end % 2 else 0:02d}"
+
+
+def _age_group_preset_views() -> dict[str, dict[str, str]]:
+    """Tạo tóm tắt preset web/app/lịch từ AGE_GROUP_POLICY_PRESETS cho trang Hiệp ước."""
+    views: dict[str, dict[str, str]] = {}
+    for key, p in AGE_GROUP_POLICY_PRESETS.items():
+        wd = _slot_window_str(p["schedule"][0])
+        we = _slot_window_str(p["schedule"][5])
+        cats = [CATEGORY_LABELS.get(c, c) for c in p["blocked_categories"]]
+        budgets = [f"{CATEGORY_LABELS.get(k, k)} {v}p" for k, v in p["category_budgets_min"].items()]
+        apps = [a["name"] for a in p["apps"]]
+        views[key] = {
+            "schedule_summary": f"T2–T6: {wd} · T7–CN: {we}",
+            "web_blocked_summary": ", ".join(cats) if cats else "Không chặn sẵn",
+            "web_budget_summary": ", ".join(budgets) if budgets else "Không giới hạn riêng",
+            "apps_summary": ", ".join(apps) if apps else "Không chặn sẵn app",
+        }
+    return views
+
+
 def _render(request: Request, name: str, context: dict[str, Any]) -> HTMLResponse:
     ctx = {
         "request": request,
@@ -153,6 +180,7 @@ def _render(request: Request, name: str, context: dict[str, Any]) -> HTMLRespons
         "category_labels": CATEGORY_LABELS,
         "age_group_labels": AGE_GROUP_LABELS,
         "age_group_defaults": AGE_GROUP_DEFAULTS,
+        "age_group_presets": _age_group_preset_views(),
         **context,
     }
     return templates.TemplateResponse(request=request, name=name, context=ctx)
@@ -321,7 +349,7 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
     )
 
     age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
-    daily_limit_min = defaults_for_age_group(age_group)["daily_limit_min"]
+    daily_limit_min = pol_vm.weekend_limit_min if utcnow().weekday() >= 5 else pol_vm.weekday_limit_min
 
     return {
         "id": child.id,

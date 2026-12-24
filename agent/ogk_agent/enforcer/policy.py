@@ -18,21 +18,105 @@ from ogk_agent.storage.sqlite_cache import CachedPolicy, SQLiteCache
 
 log = logging.getLogger("ogk_agent.policy")
 
+VALID_AGE_GROUPS: tuple[str, ...] = ("6-8", "9-11", "12-14", "15-17")
+DEFAULT_AGE_GROUP = "9-11"
 
-def default_policy_data() -> dict[str, Any]:
-    """Chính sách mặc định an toàn (khớp mặc định 6–11 tuổi bên server) khi chưa tải được bản đầu tiên."""
-    weekday = "".join("1" if 14 <= i < 42 else "0" for i in range(48))  # 07:00 - 21:00
-    weekend = "".join("1" if 14 <= i < 44 else "0" for i in range(48))  # 07:00 - 22:00
-    return {
-        "quota_weekday_min": 90,
-        "quota_weekend_min": 180,
-        "schedule": [weekday] * 5 + [weekend] * 2,
+AGE_GROUP_LABELS: dict[str, str] = {
+    "6-8": "6 – 8 tuổi",
+    "9-11": "9 – 11 tuổi",
+    "12-14": "12 – 14 tuổi",
+    "15-17": "15 – 17 tuổi",
+}
+
+AGE_GROUP_DEFAULTS: dict[str, dict[str, int]] = {
+    "6-8": {"daily_limit_min": 60, "quota_weekday_min": 60, "quota_weekend_min": 120},
+    "9-11": {"daily_limit_min": 90, "quota_weekday_min": 90, "quota_weekend_min": 180},
+    "12-14": {"daily_limit_min": 120, "quota_weekday_min": 120, "quota_weekend_min": 180},
+    "15-17": {"daily_limit_min": 150, "quota_weekday_min": 150, "quota_weekend_min": 240},
+}
+
+
+def _schedule_window(wd_start: int, wd_end: int, we_start: int, we_end: int) -> list[str]:
+    """Tạo lịch 7 ngày (mỗi ngày 48 ô 30 phút, '1' là được phép dùng máy)."""
+    def day(first: int, last: int) -> str:
+        return "".join("1" if first <= i < last else "0" for i in range(48))
+
+    return [day(wd_start, wd_end)] * 5 + [day(we_start, we_end)] * 2
+
+
+AGE_GROUP_POLICY_PRESETS: dict[str, dict[str, Any]] = {
+    "6-8": {
+        "schedule": _schedule_window(14, 40, 14, 42),  # 07:00-20:00 / 07:00-21:00
+        "app_mode": "blocklist",
+        "apps": [
+            {"name": "discord.exe", "sha256": None},
+            {"name": "roblox.exe", "sha256": None},
+            {"name": "steam.exe", "sha256": None},
+        ],
+        "blocked_categories": ["social_media", "inappropriate", "games"],
+        "category_budgets_min": {"entertainment": 30},
+    },
+    "9-11": {
+        "schedule": _schedule_window(14, 42, 14, 44),  # 07:00-21:00 / 07:00-22:00
         "app_mode": "blocklist",
         "apps": [],
-        "blocked_domains": [],
-        "allowed_domains": [],
         "blocked_categories": ["social_media", "inappropriate"],
         "category_budgets_min": {},
+    },
+    "12-14": {
+        "schedule": _schedule_window(13, 44, 13, 45),  # 06:30-22:00 / 06:30-22:30
+        "app_mode": "blocklist",
+        "apps": [{"name": "steam.exe", "sha256": None}],
+        "blocked_categories": ["social_media", "inappropriate"],
+        "category_budgets_min": {"games": 45, "entertainment": 60},
+    },
+    "15-17": {
+        "schedule": _schedule_window(12, 46, 12, 47),  # 06:00-23:00 / 06:00-23:30
+        "app_mode": "blocklist",
+        "apps": [],
+        "blocked_categories": ["inappropriate"],
+        "category_budgets_min": {"social_media": 45, "games": 60, "entertainment": 90},
+    },
+}
+
+
+def normalize_age_group(age_group: str | None) -> str:
+    """Chuẩn hóa mã nhóm tuổi; nếu lạ hoặc trống thì dùng mặc định 9-11 tuổi."""
+    clean = (age_group or "").strip()
+    return clean if clean in AGE_GROUP_DEFAULTS else DEFAULT_AGE_GROUP
+
+
+def defaults_for_age_group(age_group: str | None) -> dict[str, int]:
+    """Lấy hạn mức mặc định theo từng nhóm tuổi (6-8, 9-11, 12-14, 15-17)."""
+    return dict(AGE_GROUP_DEFAULTS[normalize_age_group(age_group)])
+
+
+def age_group_policy_preset(age_group: str | None) -> dict[str, Any]:
+    """Lấy bản sao preset web/app/lịch mặc định theo nhóm tuổi."""
+    preset = AGE_GROUP_POLICY_PRESETS[normalize_age_group(age_group)]
+    return {
+        "schedule": list(preset["schedule"]),
+        "app_mode": preset["app_mode"],
+        "apps": [dict(app) for app in preset["apps"]],
+        "blocked_categories": list(preset["blocked_categories"]),
+        "category_budgets_min": dict(preset["category_budgets_min"]),
+    }
+
+
+def default_policy_data(age_group: str | None = None) -> dict[str, Any]:
+    """Chính sách mặc định an toàn theo nhóm tuổi khi chưa tải được bản đầu tiên."""
+    d = defaults_for_age_group(age_group)
+    p = age_group_policy_preset(age_group)
+    return {
+        "quota_weekday_min": d["quota_weekday_min"],
+        "quota_weekend_min": d["quota_weekend_min"],
+        "schedule": p["schedule"],
+        "app_mode": p["app_mode"],
+        "apps": p["apps"],
+        "blocked_domains": [],
+        "allowed_domains": [],
+        "blocked_categories": p["blocked_categories"],
+        "category_budgets_min": p["category_budgets_min"],
         "offline": {"mode": "fail_closed", "max_days": 3},
     }
 
@@ -40,12 +124,14 @@ def default_policy_data() -> dict[str, Any]:
 class PolicyEnforcer:
     """Quản lý vòng đời policy, xác thực chữ ký và phân phối xuống DNS Proxy, Quota, App Control."""
 
-    def __init__(self, cache: SQLiteCache) -> None:
+    def __init__(self, cache: SQLiteCache, *, age_group: str | None = None) -> None:
         self.cache = cache
         self._lock = threading.RLock()
         self._version: int = 0
         self._child_id: str = ""
-        self._data: dict[str, Any] = default_policy_data()
+        saved_age = cache.get_meta("age_group") if age_group is None else age_group
+        self._age_group: str = normalize_age_group(saved_age)
+        self._data: dict[str, Any] = default_policy_data(self._age_group)
         self._updated_at: str = ""
         self._subscribers: list[Callable[[dict[str, Any], int], None]] = []
 
@@ -74,8 +160,40 @@ class PolicyEnforcer:
         with self._lock:
             return self._updated_at
 
+    @property
+    def age_group(self) -> str:
+        with self._lock:
+            return self._age_group
+
+    @property
+    def age_label(self) -> str:
+        with self._lock:
+            return AGE_GROUP_LABELS.get(self._age_group, AGE_GROUP_LABELS[DEFAULT_AGE_GROUP])
+
+    @property
+    def daily_limit_min(self) -> int:
+        with self._lock:
+            return defaults_for_age_group(self._age_group)["daily_limit_min"]
+
+    def set_age_group(self, age_group: str | None, *, reset_defaults: bool = False) -> str:
+        """Cập nhật nhóm tuổi hiện tại của trẻ (và nạp hạn mức mặc định nếu chưa có policy riêng)."""
+        norm = normalize_age_group(age_group)
+        self.cache.set_meta("age_group", norm)
+        with self._lock:
+            self._age_group = norm
+            if reset_defaults and self._version == 0:
+                self._data = default_policy_data(norm)
+        return norm
+
     def load_cached(self, device_key: str | bytes | None) -> bool:
         """Nạp policy đã cache từ SQLite khi khởi động; chỉ chấp nhận nếu chữ ký HMAC hợp lệ."""
+        saved_age = self.cache.get_meta("age_group")
+        if saved_age:
+            with self._lock:
+                self._age_group = normalize_age_group(saved_age)
+                if self._version == 0:
+                    self._data = default_policy_data(self._age_group)
+
         cached: CachedPolicy | None = self.cache.load_policy()
         if cached is None:
             self._notify_subscribers()
@@ -120,11 +238,17 @@ class PolicyEnforcer:
             return False
 
         saved = self.cache.save_policy(child_id, version, data, signature)
+        raw_age = payload.get("age_group")
+        norm_age = normalize_age_group(raw_age) if raw_age is not None else None
+        if norm_age is not None:
+            self.cache.set_meta("age_group", norm_age)
         with self._lock:
             self._child_id = saved.child_id
             self._version = saved.version
             self._data = saved.data
             self._updated_at = saved.updated_at
+            if norm_age is not None:
+                self._age_group = norm_age
 
         self._notify_subscribers()
         return True
