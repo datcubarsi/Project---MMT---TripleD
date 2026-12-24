@@ -88,6 +88,19 @@ class _LocalIPCServer:
 
             def do_POST(self) -> None:  # noqa: N802
                 path = urlparse(self.path).path
+                if path == "/sync":
+                    ok = runtime.heartbeat.sync_policy(force=False)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": ok,
+                            "policy_version": runtime.policy.version,
+                            "age_group": runtime.policy.age_group,
+                            "daily_limit_min": runtime.policy.daily_limit_min,
+                        },
+                    )
+                    return
+
                 if path == "/requests":
                     try:
                         length = int(self.headers.get("Content-Length", "0"))

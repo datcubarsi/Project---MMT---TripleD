@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import csv
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -20,7 +20,7 @@ from app.config import settings
 from app.db import get_db, utcnow
 from app.models.audit import AuditLog
 from app.models.child import Child, DEFAULT_AGE_GROUP
-from app.models.command import ChildRequest
+from app.models.command import ChildRequest, Command
 from app.models.device import Device
 from app.models.event import Event
 from app.models.task import RewardTask
@@ -140,6 +140,11 @@ def _fmt_min(mins: int | None) -> str:
 
 def _fmt_dt(dt: datetime | None) -> str:
     return dt.strftime("%d/%m %H:%M") if dt else "Chưa có"
+
+
+def _local_now() -> datetime:
+    """Giờ địa phương khớp với `adjusted_local_now()` của Agent để đồng bộ ngày thường/cuối tuần."""
+    return datetime.now().astimezone()
 
 
 def _initials(name: str) -> str:
@@ -341,15 +346,38 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         key=lambda item: item["sort_ts"],
         reverse=True,
     )
-    today_start = datetime.combine(utcnow().date(), datetime.min.time())
-    bonus_min = sum(
+    local_now = _local_now()
+    local_midnight_utc = (
+        datetime.combine(local_now.date(), datetime.min.time(), tzinfo=local_now.tzinfo)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+    task_bonus_min = sum(
         int(t.reward_minutes or 0)
         for t in tasks_db
-        if t.status == "rewarded" and t.decided_at is not None and t.decided_at >= today_start
+        if t.status == "rewarded" and t.decided_at is not None and t.decided_at >= local_midnight_utc
     )
+    active_ids = [d.id for d in devices_db if d.status == "active"]
+    max_dev_add_min = 0
+    if active_ids:
+        add_cmds = db.scalars(
+            select(Command).where(
+                Command.device_id.in_(active_ids),
+                Command.type == "add_time",
+                Command.created_at >= local_midnight_utc,
+            )
+        ).all()
+        per_dev: dict[str, int] = {}
+        for cmd in add_cmds:
+            mins = int((cmd.payload or {}).get("minutes") or 0)
+            if mins > 0:
+                per_dev[cmd.device_id] = per_dev.get(cmd.device_id, 0) + mins
+        max_dev_add_min = max(per_dev.values(), default=0)
+    bonus_min = max(task_bonus_min, max_dev_add_min)
 
     age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
-    daily_limit_min = pol_vm.weekend_limit_min if utcnow().weekday() >= 5 else pol_vm.weekday_limit_min
+    base_limit_min = pol_vm.weekend_limit_min if local_now.weekday() >= 5 else pol_vm.weekday_limit_min
+    daily_limit_min = base_limit_min + bonus_min
 
     return {
         "id": child.id,
@@ -365,6 +393,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "bonus_min": bonus_min,
         "used_today_sec": used_today_sec,
         "used_today_str": _fmt_sec(used_today_sec),
+        "base_limit_min": base_limit_min,
+        "base_limit_str": _fmt_min(base_limit_min),
         "daily_limit_min": daily_limit_min,
         "daily_limit_str": _fmt_min(daily_limit_min),
         "policy_version": pol.version,

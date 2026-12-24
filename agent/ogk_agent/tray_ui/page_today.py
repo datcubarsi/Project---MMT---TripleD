@@ -325,13 +325,19 @@ class TodayPage(tk.Frame):
 
         used = int(q.get("used_today_sec", 0))
         limit = int(q.get("limit_sec", 0))
+        base_sec = int(q.get("base_limit_sec", limit))
+        extra_sec = int(q.get("extra_time_sec", 0))
         rem = int(q.get("remaining_sec", 0))
         frac = (used / limit) if limit > 0 else 0.0
 
         self.lbl_used_big.configure(text=format_duration(used))
         if limit > 0:
             limit_txt = f"Hạn mức {format_duration(limit)}"
-            if daily_min:
+            if extra_sec > 0:
+                limit_txt += f" (gốc {format_duration(base_sec)} + {max(1, extra_sec // 60)}p thưởng · {age_label})"
+            elif daily_min and base_sec // 60 != daily_min:
+                limit_txt += f" ({age_label}: {format_duration(base_sec)} hôm nay)"
+            elif daily_min:
                 limit_txt += f" (nhóm {age_label}: {daily_min}p/ngày)"
         else:
             limit_txt = "Chưa đặt hạn mức"

@@ -1,6 +1,6 @@
 # Bộ kiểm thử tự động OpenGuard Kids (`/tests`)
 
-Bộ kiểm thử gồm **47 test case** (**39 unit test** và **8 kịch bản tích hợp**), vượt mức tối thiểu theo đặc tả (≥ 15 unit test và ≥ 5 kịch bản tích hợp):
+Bộ kiểm thử gồm **49 test case** (**40 unit test** và **9 kịch bản tích hợp**), vượt mức tối thiểu theo đặc tả (≥ 15 unit test và ≥ 5 kịch bản tích hợp):
 
 - **Unit tests (`tests/unit/`)**:
   - Xác thực Argon2id, khóa tài khoản 5 lần sai, rate-limit, CSRF & thu hồi phiên, mã hóa AES-GCM tại chỗ, RBAC & chống IDOR.
@@ -8,7 +8,7 @@ Bộ kiểm thử gồm **47 test case** (**39 unit test** và **8 kịch bản 
   - Bộ 210 tên miền 6 nhóm + 50 miền chặn & 20 miền giáo dục F2 + 60 miền Phụ lục, SafeSearch, DNS Proxy UDP/TCP IPv4 & IPv6 (`::1`), `WindowsDNSConfigurator` (sao lưu/khôi phục IPv4/IPv6 + xóa DNS cache).
   - Kiểm soát ứng dụng theo SHA-256 chống đổi tên, hạn mức 7×48, chính sách ngoại tuyến, Certificate Pinning, DPAPI.
   - Dashboard SSR (Parent/Child UI), luồng giao/hoàn thành/duyệt nhiệm vụ thưởng giờ, `tray_ui` helpers và Local IPC (`/status`, `/policy`, `/notifications`, `/tasks`).
-- **Integration tests (`tests/integration/`)**: 8 kịch bản đầu-cuối chạy với `OGK-Server` (Uvicorn + SQLite tạm) và `OGK-Agent` (`AgentRuntime`, `WebSocketWorker`, `HeartbeatWorker`, `LocalDNSProxy`, đồng bộ nhiệm vụ thưởng giờ & nhóm tuổi).
+- **Integration tests (`tests/integration/`)**: 9 kịch bản đầu-cuối chạy với `OGK-Server` (Uvicorn + SQLite tạm) và `OGK-Agent` (`AgentRuntime`, `WebSocketWorker`, `HeartbeatWorker`, `LocalDNSProxy`, đồng bộ nhiệm vụ thưởng giờ & nhóm tuổi).
 
 ---
 
@@ -28,7 +28,7 @@ python -m venv env
 ```
 
 ### Bước 3: Chạy kiểm thử
-Chạy toàn bộ 47 test:
+Chạy toàn bộ 49 test:
 
 ```powershell
 .\env\Scripts\python.exe -m pytest

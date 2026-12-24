@@ -124,6 +124,11 @@ def test_tray_ui_helpers_and_local_ipc_server(make_agent_config):
 
             tasks_res = hc.get("/tasks")
             assert tasks_res.status_code == 200 and tasks_res.json() == {"items": []}
+
+            sync_res = hc.post("/sync", json={})
+            assert sync_res.status_code == 200
+            sync_json = sync_res.json()
+            assert sync_json["age_group"] == "9-11" and sync_json["daily_limit_min"] == 90
     finally:
         ipc.stop()
         rt.stop()
@@ -237,3 +242,37 @@ def test_dashboard_pact_presets_and_overview_dynamic_quota(parent_client):
     ov = parent_client.get("/parent/overview")
     assert ov.status_code == 200
     assert f"/ {_fmt_min(3)}" in ov.text
+
+    # Cộng giờ khẩn (add_time) -> tổng hạn mức hiển thị trên overview cộng cả phút thưởng, khớp Agent
+    code = parent_client.post("/enroll/code", json={"child_id": c["id"]}).json()["code"]
+    dev = parent_client.post("/enroll/claim", json={"code": code, "fingerprint": "fp-bonus-sync-1", "device_name": "PC-Bo"}).json()
+    assert parent_client.post("/commands", json={"device_id": dev["device_id"], "type": "add_time", "minutes": 30}).status_code == 201
+    ov_bonus = parent_client.get(f"/parent/overview?child_id={c['id']}")
+    assert ov_bonus.status_code == 200
+    assert f"/ {_fmt_min(33)}" in ov_bonus.text
+    assert "+30 phút thưởng hôm nay" in ov_bonus.text
+
+
+def test_server_and_agent_share_local_weekend_boundary(parent_client, monkeypatch, tmp_path):
+    """02:00 sáng Thứ 7 giờ địa phương (+07:00, UTC vẫn là Thứ 6) -> cả Server lẫn Agent cùng dùng quota cuối tuần."""
+    from datetime import datetime, timedelta, timezone
+    from ogk_agent.enforcer.policy import PolicyEnforcer, default_policy_data
+    from ogk_agent.storage.sqlite_cache import SQLiteCache
+    import app.api.web as web_mod
+
+    vn_tz = timezone(timedelta(hours=7))
+    sat_early_vn = datetime(2026, 12, 26, 2, 0, tzinfo=vn_tz)  # Thứ 7 02:00 (+07) = Thứ 6 19:00 UTC
+    assert sat_early_vn.weekday() == 5 and sat_early_vn.astimezone(timezone.utc).weekday() == 4
+
+    monkeypatch.setattr(web_mod, "_local_now", lambda: sat_early_vn)
+    c = parent_client.post("/children", json={"display_name": "Bé Tí", "age_group": "6-8"}).json()
+    ov = parent_client.get(f"/parent/overview?child_id={c['id']}")
+    assert ov.status_code == 200 and f"/ {web_mod._fmt_min(120)}" in ov.text
+
+    cache = SQLiteCache(tmp_path / "tz_weekend.db")
+    try:
+        enf = PolicyEnforcer(cache, age_group="6-8")
+        enf._data = default_policy_data("6-8")
+        assert enf.daily_quota_sec(sat_early_vn) == 120 * 60
+    finally:
+        cache.close()

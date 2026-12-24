@@ -8,6 +8,7 @@ Các phần chi tiết được tách gọn theo trách nhiệm:
 from __future__ import annotations
 
 import logging
+import threading
 import tkinter as tk
 from tkinter import messagebox
 from typing import Any
@@ -87,6 +88,7 @@ class TransparencyWindow:
         self._select_tab(self._active_tab)
         self.refresh_all()
         if self._demo_data is None:
+            self._trigger_background_sync()
             self._schedule_auto_refresh()
 
     @property
@@ -138,6 +140,26 @@ class TransparencyWindow:
         self.refresh_all()
         self._schedule_auto_refresh()
 
+    def _trigger_background_sync(self) -> None:
+        """Nhờ Agent Service kéo policy mới nhất từ Server về trước khi làm mới giao diện."""
+        if self._demo_data is not None:
+            return
+
+        def _worker() -> None:
+            try:
+                with httpx.Client(base_url=self.ipc_url, timeout=3.0) as client:
+                    resp = client.post("/sync", json={})
+                    if resp.status_code == 200:
+                        self.root.after(0, self.refresh_all)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, name="ogk-ui-sync", daemon=True).start()
+
+    def _manual_refresh(self) -> None:
+        self.refresh_all()
+        self._trigger_background_sync()
+
     # ---------- Khung Navbar & 3 Trang ----------
 
     def _build_shell(self) -> None:
@@ -184,7 +206,7 @@ class TransparencyWindow:
         )
         self.btn_theme.pack(side=tk.LEFT, padx=(0, 6))
         PillButton(
-            right, text="↻", command=self.refresh_all,
+            right, text="↻", command=self._manual_refresh,
             bg_outer=th["nav_bg"], bg_fill=th["soft_item_bg"], bg_hover=th["pill_bg"], fg=th["text"],
             border=th["card_border"], font=(FONT_FAMILY, 12, "bold"), pad_x=11, height=34,
         ).pack(side=tk.LEFT, padx=(0, 8))

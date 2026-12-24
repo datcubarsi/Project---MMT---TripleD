@@ -158,6 +158,8 @@ class WebSocketWorker:
 
     async def _session_loop(self, ws: Any) -> None:
         ping_task = asyncio.create_task(self._ping_loop(ws))
+        # Đồng bộ ngay mỗi lần kết nối/kết nối lại WebSocket để bù các thay đổi policy trong lúc rớt mạng
+        sync_task = asyncio.create_task(asyncio.to_thread(self._on_policy_changed, None))
         try:
             async for raw in ws:
                 if self._stop.is_set():
@@ -171,10 +173,15 @@ class WebSocketWorker:
                 await self._handle_message(ws, msg)
         finally:
             ping_task.cancel()
-            try:
-                await ping_task
-            except asyncio.CancelledError:
-                pass
+            if not sync_task.done():
+                sync_task.cancel()
+            for task in (ping_task, sync_task):
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
 
     async def _ping_loop(self, ws: Any) -> None:
         while not self._stop.is_set():

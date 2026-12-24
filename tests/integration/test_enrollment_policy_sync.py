@@ -184,3 +184,62 @@ def test_e2e_age_group_range_sync_server_to_agent(live_server: str, make_agent_c
             runtime.stop()
     finally:
         parent_http.close()
+
+
+def test_e2e_ws_reconnect_and_ipc_sync_age_group_15_17_to_6_8(live_server: str, make_agent_config):
+    """Kịch bản 8: Đổi 15-17 -> 6-8 tự đồng bộ tức thời qua WS, khi nhấn Làm mới (POST /sync), và khi WS reconnect."""
+    import time
+    from tests.conftest import find_free_port
+
+    def _wait_until(pred, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return False
+
+    parent_http, _child = _setup_parent_and_child(live_server, email="e2e_ws_age@openpact.app")
+    try:
+        ch = parent_http.post("/children", json={"display_name": "Minh Anh", "age_group": "15-17"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": ch["id"]}).json()["code"]
+
+        ipc_port = find_free_port()
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600, ipc_port=ipc_port)
+        runtime = AgentRuntime(cfg)
+        try:
+            runtime.client.enroll_claim(code, device_name="PC-MinhAnh")
+            runtime.start(start_ws=True, start_ipc=True)
+            assert _wait_until(lambda: runtime.websocket.connected and runtime.policy.age_group == "15-17" and runtime.policy.version >= 1)
+            assert runtime.quota.get_status()["base_limit_sec"] == runtime.policy.daily_quota_sec()
+
+            # 1. Đổi 15-17 -> 6-8 khi WS đang mở -> Agent phải tự cập nhật < 5s (không chờ heartbeat 3600s)
+            assert parent_http.patch(f"/children/{ch['id']}", json={"age_group": "6-8"}).status_code == 200
+            assert _wait_until(
+                lambda: runtime.policy.age_group == "6-8" and runtime.policy.daily_limit_min == 60,
+                timeout=4.5,
+            )
+            assert runtime.quota.get_status()["base_limit_sec"] == runtime.policy.daily_quota_sec()
+
+            # 2. Tạm ngắt WS rồi đổi 6-8 -> 12-14 -> gọi POST /sync (nút Làm mới trên Tray UI) kéo ngay về 12-14
+            runtime.websocket.stop()
+            assert parent_http.patch(f"/children/{ch['id']}", json={"age_group": "12-14"}).status_code == 200
+            assert runtime.policy.age_group == "6-8"
+
+            with httpx.Client(base_url=f"http://127.0.0.1:{ipc_port}", timeout=3.0) as ipc_http:
+                sync_res = ipc_http.post("/sync", json={})
+                assert sync_res.status_code == 200
+                assert sync_res.json()["age_group"] == "12-14"
+                assert sync_res.json()["daily_limit_min"] == 120
+
+            # 3. Đổi tiếp 12-14 -> 6-8 khi WS vẫn tắt, rồi bật WS lại -> tự động sync phần lỡ trong lúc rớt mạng
+            assert parent_http.patch(f"/children/{ch['id']}", json={"age_group": "6-8"}).status_code == 200
+            runtime.websocket.start()
+            assert _wait_until(
+                lambda: runtime.websocket.connected and runtime.policy.age_group == "6-8" and runtime.policy.daily_limit_min == 60,
+                timeout=5.0,
+            )
+        finally:
+            runtime.stop()
+    finally:
+        parent_http.close()
