@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 import app.models  # noqa: F401  (đăng ký bảng vào metadata)
-from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, web
+from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, tasks, web
 from app.config import _DEV_KEY, settings
 from app.db import Base, engine
 from app.services.Retention_job import retention_loop
@@ -65,7 +65,7 @@ def create_app() -> FastAPI:
     )
 
     for r in (auth.router, children.router, enroll.router, policy.router, events.router,
-              commands.router, child_requests.router, reports.router, audit.router, ws_devices.router, web.router):
+              commands.router, child_requests.router, tasks.router, reports.router, audit.router, ws_devices.router, web.router):
         application.include_router(r)
 
     @application.get("/health", tags=["meta"])
