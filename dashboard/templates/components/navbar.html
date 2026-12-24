@@ -32,7 +32,7 @@
         {% set cq = ('?child_id=' ~ current_child.id) if (user.role == 'parent' and current_child) else '' %}
         {% set nav_items = [
           ('focus', 'Hôm nay em đã dùng gì', '/child/focus' ~ cq),
-          ('requests', 'Xin thêm giờ / Chặn nhầm', '/child/requests' ~ cq),
+          ('requests', 'Hộp thư / Xin thêm giờ', '/child/requests' ~ cq),
           ('transparency', 'Minh bạch & Nhật ký luật', '/child/transparency' ~ cq)
         ] %}
       {% endif %}
@@ -44,6 +44,8 @@
         {{ label }}
         {% if key == 'overview' and role == 'parent' and total_pending_requests > 0 %}
         <span class="ml-1 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">{{ total_pending_requests }}</span>
+        {% elif key == 'requests' and role == 'child' and child_unread_count is defined and child_unread_count > 0 %}
+        <span class="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full bg-rose-500 text-white tabular-nums">{{ child_unread_count }}</span>
         {% endif %}
       </a>
       {% endfor %}

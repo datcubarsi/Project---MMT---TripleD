@@ -271,6 +271,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
             "status": r.status,
             "decision_note": r.decision_note,
             "created_at_str": _fmt_dt(r.created_at),
+            "decided_at_str": _fmt_dt(r.decided_at) if r.decided_at else None,
+            "sort_ts": (r.decided_at or r.created_at).isoformat(),
         }
         for r in reqs_db
     ]
@@ -293,10 +295,24 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
             "created_at_str": _fmt_dt(t.created_at),
             "completed_at_str": _fmt_dt(t.completed_at) if t.completed_at else None,
             "decided_at_str": _fmt_dt(t.decided_at) if t.decided_at else None,
+            "sort_ts": (t.decided_at or t.completed_at or t.created_at).isoformat(),
         }
         for t in tasks_db
     ]
     pending_tasks_count = sum(1 for t in tasks_vm if t["status"] == "completed_pending")
+    unread_tasks_count = sum(1 for t in tasks_vm if t["status"] in ("assigned", "rejected"))
+    inbox_items = sorted(
+        [
+            {"inbox_kind": "parent_task", **t}
+            for t in tasks_vm
+        ]
+        + [
+            {"inbox_kind": "child_request", **r}
+            for r in reqs_vm
+        ],
+        key=lambda item: item["sort_ts"],
+        reverse=True,
+    )
     today_start = datetime.combine(utcnow().date(), datetime.min.time())
     bonus_min = sum(
         int(t.reward_minutes or 0)
@@ -330,6 +346,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "pending_count": pending_count,
         "tasks": tasks_vm,
         "pending_tasks_count": pending_tasks_count,
+        "unread_tasks_count": unread_tasks_count,
+        "inbox_items": inbox_items,
         "reflection": _REFLECTIONS.get(child.id),
         "category_split": [],
     }
@@ -757,6 +775,7 @@ def _parent_base_context(
         "selected_child": selected_vm,
         "pending_requests": pending_requests,
         "total_pending_requests": len(pending_requests),
+        "child_unread_count": 0,
     }
     return ctx, selected_db
 
@@ -797,6 +816,7 @@ def _child_base_context(
         "family": family,
         "current_child": target_vm,
         "total_pending_requests": 0,
+        "child_unread_count": int(target_vm["unread_tasks_count"]) if target_vm else 0,
     }
     return ctx, target_db
 

@@ -8,9 +8,20 @@
 </div>
 {% else %}
 {% set c = current_child %}
+{% set cq = ('?child_id=' ~ c.id) if user.role == 'parent' else '' %}
 {% set pct = ((c.used_today_sec / (c.daily_limit_min * 60)) * 100) | round | int if c.daily_limit_min > 0 else 0 %}
 {% set pct = 100 if pct > 100 else pct %}
 <div class="space-y-6">
+  {% if c.unread_tasks_count > 0 %}
+  <div class="p-4 rounded-2xl bg-indigo-600 text-white shadow-lg flex items-center justify-between gap-3 reveal-item">
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-indigo-100">Hộp thư có thông báo mới</p>
+      <p class="text-sm font-bold">Bố/Mẹ vừa gửi {{ c.unread_tasks_count }} nhiệm vụ thưởng giờ cho em — mở hộp thư để xem và phản hồi nhé!</p>
+    </div>
+    <a href="/child/requests{{ cq }}" class="px-3.5 py-2 rounded-xl bg-white text-indigo-700 text-xs font-bold shrink-0">Mở hộp thư</a>
+  </div>
+  {% endif %}
+
   {% if c.paused %}
   <div class="p-4 rounded-2xl bg-emerald-600 text-white shadow-lg flex items-center justify-between gap-3 reveal-item">
     <div>
@@ -38,9 +49,12 @@
       </h1>
       <p class="text-xs text-slate-500 mt-1">Số liệu này giống hệt những gì Bố/Mẹ nhìn thấy — không có gì bị giấu hay theo dõi lén.</p>
     </div>
-    <a href="/child/requests" class="pro-btn pro-btn-accent px-4 py-2.5 text-xs">
-      <i data-lucide="clock-plus" class="w-4 h-4"></i>
-      Xin thêm giờ / Báo chặn nhầm
+    <a href="/child/requests{{ cq }}" class="pro-btn pro-btn-accent px-4 py-2.5 text-xs">
+      <i data-lucide="inbox" class="w-4 h-4"></i>
+      Hộp thư & Xin thêm giờ
+      {% if c.unread_tasks_count > 0 %}
+      <span class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">{{ c.unread_tasks_count }}</span>
+      {% endif %}
     </a>
   </div>
 
