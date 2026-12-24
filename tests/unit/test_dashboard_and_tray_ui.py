@@ -164,13 +164,23 @@ def test_reward_tasks_dashboard_audit_and_rbac(parent_client: TestClient):
         child_tc.headers["X-CSRF-Token"] = cl["csrf_token"]
 
         req_page = child_tc.get("/child/requests")
-        assert req_page.status_code == 200 and "Hoàn thành 2 bài Toán OLM" in req_page.text
+        assert req_page.status_code == 200
+        assert "Hoàn thành 2 bài Toán OLM" in req_page.text
+        assert "Hộp thư hai chiều" in req_page.text
+        assert "1 thông báo mới" in req_page.text
+
+        focus_page = child_tc.get("/child/focus")
+        assert focus_page.status_code == 200 and "Hộp thư có thông báo mới" in focus_page.text
 
         assert child_tc.post(f"/tasks/children/{child['id']}", json={"title": "Tự giao", "reward_minutes": 30}).status_code == 403
         assert child_tc.post(f"/tasks/{task['id']}/decide", json={"decision": "approved"}).status_code == 403
 
         comp = child_tc.post(f"/tasks/{task['id']}/complete", json={"child_note": "Con làm xong rồi ạ!"})
         assert comp.status_code == 200 and comp.json()["status"] == "completed_pending"
+
+        # Hộp thư lưu trữ rõ phản hồi của con sau khi báo hoàn thành
+        req_after_comp = child_tc.get("/child/requests")
+        assert "Phản hồi của em:" in req_after_comp.text and "Con làm xong rồi ạ!" in req_after_comp.text
 
         # 4. Phụ huynh yêu cầu làm lại -> trẻ nộp lại -> phụ huynh xác nhận thưởng
         rej = parent_client.post(f"/tasks/{task['id']}/decide", json={"decision": "rejected"})
