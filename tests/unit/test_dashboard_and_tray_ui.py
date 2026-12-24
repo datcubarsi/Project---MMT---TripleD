@@ -276,3 +276,32 @@ def test_server_and_agent_share_local_weekend_boundary(parent_client, monkeypatc
         assert enf.daily_quota_sec(sat_early_vn) == 120 * 60
     finally:
         cache.close()
+
+
+def test_parent_pause_api_dashboard_banner_and_strict_tray(parent_client: TestClient, monkeypatch):
+    """Nút Tạm nghỉ 2h (F4) hiển thị trên cả Parent & Child UI, và TrayApp(strict_tray=True) dừng khi không hiện được (F5)."""
+    import sys
+    from ogk_agent.tray_ui.tray import TrayApp
+
+    c = parent_client.post("/children", json={"display_name": "Bé Mai", "age_group": "9-11"}).json()
+    p_on = parent_client.post(f"/policy/children/{c['id']}/pause?hours=2")
+    assert p_on.status_code == 200 and p_on.json()["paused"] is True
+
+    ov = parent_client.get(f"/parent/overview?child_id={c['id']}")
+    assert ov.status_code == 200 and "Tắt tạm nghỉ" in ov.text
+
+    # Child-view cũng thấy banner tạm nghỉ trên /child/focus
+    parent_client.post(f"/children/{c['id']}/view-account", json={"email": "mai_view@openpact.app", "password": "MaiViewPass#2026"})
+    with TestClient(app) as child_tc:
+        assert child_tc.post("/auth/login", json={"email": "mai_view@openpact.app", "password": "MaiViewPass#2026"}).status_code == 200
+        focus = child_tc.get("/child/focus")
+        assert focus.status_code == 200 and "tạm nghỉ kiểm soát" in focus.text
+
+    p_off = parent_client.post(f"/policy/children/{c['id']}/pause?hours=0")
+    assert p_off.status_code == 200 and p_off.json()["paused"] is False
+
+    # F5 chống chạy ẩn: nếu thiếu pystray mà strict_tray=True -> raises SystemExit(1)
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    with pytest.raises(SystemExit) as exc:
+        TrayApp(strict_tray=True).run()
+    assert exc.value.code == 1

@@ -275,3 +275,13 @@ class ServerClient:
         resp = self._authed_request("POST", f"/tasks/mine/{task_id}/complete", json=payload)
         resp.raise_for_status()
         return resp.json()
+
+    def uninstall_device(self, parent_email: str, parent_password: str) -> dict[str, Any]:
+        """Xác thực mật khẩu phụ huynh lên Server để gỡ cài đặt hợp lệ (F4)."""
+        resp = self._authed_request(
+            "POST",
+            "/enroll/uninstall",
+            json={"parent_email": parent_email.strip(), "parent_password": parent_password},
+        )
+        resp.raise_for_status()
+        return resp.json()

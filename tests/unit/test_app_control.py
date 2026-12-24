@@ -110,3 +110,40 @@ def test_app_control_scan_once_lifecycle_and_kill(monkeypatch, tmp_path: Path):
     stops = [e for e in events if e[0] == "app_stop" and e[1] == "code.exe"]
     assert len(stops) == 1
     assert stops[0][2] >= 1
+
+
+def test_app_control_parent_pause_temporarily_unblocks(tmp_path: Path, monkeypatch):
+    """Khi phụ huynh bật Tạm nghỉ 2h (F4), AppController không chặn ứng dụng cho tới khi tắt tạm nghỉ."""
+    killed_pids: list[int] = []
+
+    class FakeProc:
+        def __init__(self, pid: int, name: str, exe: str) -> None:
+            self.pid = pid
+            self._name = name
+            self.info = {"pid": pid, "name": name, "exe": exe}
+
+        def name(self) -> str:
+            return self._name
+
+        def terminate(self) -> None:
+            killed_pids.append(self.pid)
+
+        def wait(self, timeout: float = 1.5) -> None:
+            return None
+
+        def kill(self) -> None:
+            killed_pids.append(self.pid)
+
+    game_exe = tmp_path / "badgame.exe"
+    game_exe.write_bytes(b"game")
+    ctrl = AppController(enforce_kill=True)
+    ctrl.update_policy({"app_mode": "blocklist", "apps": [{"name": "badgame.exe", "sha256": None}]})
+    monkeypatch.setattr(ac_mod.psutil, "process_iter", lambda _attrs: [FakeProc(7001, "badgame.exe", str(game_exe))])
+
+    ctrl.set_paused(True)
+    assert ctrl.is_blocked("badgame.exe", str(game_exe)) == (False, "parent_paused")
+    assert ctrl.scan_once() == [] and killed_pids == []
+
+    ctrl.set_paused(False)
+    assert ctrl.is_blocked("badgame.exe", str(game_exe)) == (True, "blocked_app_name")
+    assert ctrl.scan_once() == ["badgame.exe"] and 7001 in killed_pids

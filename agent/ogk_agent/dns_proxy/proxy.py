@@ -16,6 +16,7 @@ import socket
 import socketserver
 import struct
 import subprocess
+import sys
 import threading
 import time
 from typing import Callable, Iterable
@@ -34,11 +35,16 @@ log = logging.getLogger("ogk_agent.dns_proxy")
 class WindowsDNSConfigurator:
     """Cấu hình DNS (IPv4 & IPv6) các card mạng đang hoạt động trên Windows sang loopback và khôi phục an toàn khi dừng."""
 
-    def __init__(self, proxy_ip: str = "127.0.0.1", proxy_ipv6: str = "::1") -> None:
+    _FW_BLOCK_RULE = "OGKAgent-Block-External-DNS"
+    _FW_ALLOW_RULE = "OGKAgent-Allow-Proxy-DNS"
+
+    def __init__(self, proxy_ip: str = "127.0.0.1", proxy_ipv6: str = "::1", *, lock_firewall: bool = False) -> None:
         self.proxy_ip = proxy_ip
         self.proxy_ipv6 = proxy_ipv6
+        self.lock_firewall = bool(lock_firewall)
         self._backup: list[dict] = []
         self._applied = False
+        self._fw_applied = False
 
     def _run_ps(self, script: str) -> str:
         proc = subprocess.run(
@@ -100,6 +106,8 @@ class WindowsDNSConfigurator:
                         log.debug("Bỏ qua cấu hình DNS IPv6 cho adapter %s: %s", ad.get("Name"), exc)
             self._applied = True
             self.flush_cache()
+            if self.lock_firewall:
+                self._apply_dns_firewall()
             log.info(
                 "Đã trỏ DNS Windows sang %s (và %s cho %d/%d adapter) & xóa DNS cache.",
                 self.proxy_ip,
@@ -112,9 +120,71 @@ class WindowsDNSConfigurator:
             log.warning("Không thể tự cấu hình DNS Windows (cần quyền Admin): %s", exc)
             return False
 
+    def verify_and_reapply(self, *, include_ipv6: bool = True) -> bool:
+        """Kiểm tra card mạng có bị đổi DNS thủ công ra khỏi loopback không; nếu có thì đặt lại ngay (F2)."""
+        if os.name != "nt" or not self._applied or not self._backup:
+            return False
+        reapplied = False
+        for ad in self._backup:
+            try:
+                idx = int(ad["ifIndex"])
+                cur = self._run_ps(
+                    f"(Get-DnsClientServerAddress -InterfaceIndex {idx} -AddressFamily IPv4).ServerAddresses -join ','"
+                )
+                addrs = [a.strip() for a in cur.split(",") if a.strip()]
+                if addrs != [self.proxy_ip]:
+                    log.warning("Phát hiện DNS adapter %s bị đổi thành %s -> tự khôi phục về %s", ad.get("Name"), addrs, self.proxy_ip)
+                    self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ('{self.proxy_ip}')")
+                    if include_ipv6 and self.proxy_ipv6:
+                        try:
+                            self._run_ps(f"Set-DnsClientServerAddress -InterfaceIndex {idx} -ServerAddresses ('{self.proxy_ipv6}')")
+                        except Exception:
+                            pass
+                    reapplied = True
+            except Exception as exc:
+                log.debug("Lỗi kiểm tra DNS adapter %s: %s", ad.get("Name"), exc)
+        if reapplied:
+            self.flush_cache()
+        return reapplied
+
+    def _apply_dns_firewall(self) -> bool:
+        """Chặn DNS outbound port 53 ngoài loopback (chỉ cho phép Python/OGK Proxy gửi lên upstream)."""
+        if os.name != "nt":
+            return False
+        try:
+            exe = sys.executable.replace("'", "''")
+            self._remove_dns_firewall()
+            self._run_ps(
+                f"New-NetFirewallRule -DisplayName '{self._FW_ALLOW_RULE}' -Direction Outbound -Action Allow "
+                f"-Protocol UDP -RemotePort 53 -Program '{exe}' | Out-Null; "
+                f"New-NetFirewallRule -DisplayName '{self._FW_BLOCK_RULE}' -Direction Outbound -Action Block "
+                f"-Protocol UDP -RemotePort 53 | Out-Null"
+            )
+            self._fw_applied = True
+            log.info("Đã bật quy tắc Firewall khóa DNS port 53 ngoài OGK Proxy.")
+            return True
+        except Exception as exc:
+            log.warning("Chưa bật được Firewall khóa port 53 (cần quyền Admin): %s", exc)
+            return False
+
+    def _remove_dns_firewall(self) -> None:
+        if os.name != "nt":
+            return
+        try:
+            self._run_ps(
+                f"Remove-NetFirewallRule -DisplayName '{self._FW_BLOCK_RULE}','{self._FW_ALLOW_RULE}' -ErrorAction SilentlyContinue"
+            )
+        except Exception:
+            pass
+        self._fw_applied = False
+
     def restore(self) -> None:
         """Khôi phục cấu hình DNS ban đầu (hoặc về DHCP/tự động cho cả IPv4 & IPv6) khi agent dừng."""
-        if os.name != "nt" or not self._applied:
+        if os.name != "nt":
+            return
+        if self._fw_applied or self.lock_firewall:
+            self._remove_dns_firewall()
+        if not self._applied:
             return
         exclude = {self.proxy_ip, self.proxy_ipv6}
         for ad in self._backup:
@@ -170,6 +240,7 @@ class LocalDNSProxy:
         port: int = 53,
         upstream_dns: Iterable[str] = ("8.8.8.8", "1.1.1.1"),
         configure_system_dns: bool = False,
+        lock_system_dns: bool = False,
         on_domain_allowed: Callable[[str, str], None] | None = None,
         on_domain_blocked: Callable[[str, DomainDecision], None] | None = None,
         query_log_cooldown_sec: float = 30.0,
@@ -183,8 +254,9 @@ class LocalDNSProxy:
         self._on_domain_allowed = on_domain_allowed
         self._on_domain_blocked = on_domain_blocked
         self._query_log_cooldown = query_log_cooldown_sec
+        self._paused: bool = False
 
-        self._sys_dns = WindowsDNSConfigurator(proxy_ip=host) if configure_system_dns else None
+        self._sys_dns = WindowsDNSConfigurator(proxy_ip=host, lock_firewall=lock_system_dns) if configure_system_dns else None
         self._udp_server: _ThreadingUDPServer | None = None
         self._tcp_server: _ThreadingTCPServer | None = None
         self._udp_server6: _ThreadingUDPServer6 | None = None
@@ -196,6 +268,16 @@ class LocalDNSProxy:
         self._resp_cache: dict[tuple[str, int], tuple[float, bytes]] = {}
         # domain -> last_logged_monotonic (chống ghi log domain_query trùng quá dày)
         self._last_logged: dict[str, float] = {}
+
+    def set_paused(self, paused: bool) -> None:
+        with self._cache_lock:
+            self._paused = bool(paused)
+            self._resp_cache.clear()
+
+    def verify_system_dns(self) -> bool:
+        if self._sys_dns is not None and self.port == 53:
+            return self._sys_dns.verify_and_reapply(include_ipv6=(self._udp_server6 is not None))
+        return False
 
     def handle_wire_query(self, raw_query: bytes) -> bytes:
         """Xử lý 1 gói tin DNS thô (wire format) và trả về gói phản hồi (wire format)."""
@@ -213,8 +295,12 @@ class LocalDNSProxy:
         domain = normalize_domain(q.name.to_text())
         decision = self.blocklist.evaluate(domain)
 
+        # Khi phụ huynh bật chế độ Tạm nghỉ 2 giờ: tạm bỏ qua chặn DNS (F4)
+        with self._cache_lock:
+            paused = self._paused
+
         # 1. Nếu bị chặn -> trả NXDOMAIN và ghi sự kiện blocked_domain
-        if decision.action == "block":
+        if decision.action == "block" and not paused:
             resp = dns.message.make_response(req)
             resp.set_rcode(dns.rcode.NXDOMAIN)
             if self._on_domain_blocked:

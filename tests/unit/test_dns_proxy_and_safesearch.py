@@ -11,7 +11,7 @@ import dns.rrset
 import pytest
 
 from ogk_agent.dns_proxy.blocklist import BlocklistManager
-from ogk_agent.dns_proxy.proxy import LocalDNSProxy
+from ogk_agent.dns_proxy.proxy import LocalDNSProxy, WindowsDNSConfigurator
 from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
 
 pytestmark = pytest.mark.unit
@@ -262,3 +262,48 @@ def test_local_dns_proxy_ipv6_loopback_and_tcp_udp():
             assert r6_ok.rcode() == dns.rcode.NOERROR
     finally:
         proxy.stop()
+
+
+def test_dns_proxy_parent_pause_and_verify_reapply_dns(monkeypatch):
+    """Tạm nghỉ 2h bỏ qua chặn DNS tạm thời (F4), và verify_and_reapply phát hiện & khôi phục DNS bị đổi thủ công (F2)."""
+    bl = BlocklistManager(categories_csv=DATA_DIR / "categories.csv", block_doh=True)
+    ss = SafeSearchEnforcer(enabled=True)
+    proxy = LocalDNSProxy(bl, ss, host="127.0.0.1", port=5353)
+
+    def fake_forward(req: dns.message.Message) -> bytes:
+        r = dns.message.make_response(req)
+        r.set_rcode(dns.rcode.NOERROR)
+        r.answer.append(dns.rrset.from_text(req.question[0].name, 60, "IN", "A", "203.0.113.55"))
+        return r.to_wire()
+
+    proxy._forward_upstream = fake_forward
+
+    raw_q = dns.message.make_query("tiktok.com", dns.rdatatype.A).to_wire()
+    assert dns.message.from_wire(proxy.handle_wire_query(raw_q)).rcode() == dns.rcode.NXDOMAIN
+
+    proxy.set_paused(True)
+    assert dns.message.from_wire(proxy.handle_wire_query(raw_q)).rcode() == dns.rcode.NOERROR
+
+    proxy.set_paused(False)
+    assert dns.message.from_wire(proxy.handle_wire_query(raw_q)).rcode() == dns.rcode.NXDOMAIN
+
+    # Giả lập adapter đang trỏ bị trẻ sửa DNS thành 8.8.8.8 -> verify_and_reapply ép về 127.0.0.1 & ::1
+    import ogk_agent.dns_proxy.proxy as proxy_mod
+
+    if proxy_mod.os.name == "nt":
+        ps_cmds: list[str] = []
+        cfg = WindowsDNSConfigurator(proxy_ip="127.0.0.1", proxy_ipv6="::1")
+        cfg._applied = True
+        cfg._backup = [{"ifIndex": 12, "Name": "Wi-Fi", "StaticV4": "", "StaticV6": ""}]
+
+        def fake_ps(cmd: str) -> str:
+            ps_cmds.append(cmd)
+            if "Get-DnsClientServerAddress" in cmd:
+                return "8.8.8.8"
+            return ""
+
+        monkeypatch.setattr(cfg, "_run_ps", fake_ps)
+        assert cfg.verify_and_reapply(include_ipv6=True) is True
+        assert any("127.0.0.1" in c for c in ps_cmds)
+        assert any("::1" in c for c in ps_cmds)
+        assert "Clear-DnsClientCache" in ps_cmds

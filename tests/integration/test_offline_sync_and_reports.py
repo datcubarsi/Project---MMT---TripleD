@@ -164,3 +164,60 @@ def test_e2e_live_dns_proxy_udp_tcp_and_child_data_wipe(live_server: str, make_a
             assert any(a["action"] == "data.delete_all" for a in aud)
         finally:
             runtime.stop()
+
+
+def test_e2e_purge_cache_via_websocket_and_offline_heartbeat(live_server: str, make_agent_config):
+    """Lệnh Xóa toàn bộ dữ liệu con (F3) xóa sạch bộ đệm cục bộ trên Agent qua WS và qua heartbeat khi từng offline."""
+    import time
+
+    def _wait_until(pred, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return False
+
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "purge_e2e@openpact.app",
+            "full_name": "Purge Parent",
+            "password": "PurgePassword#2026",
+        })
+        login = parent_http.post("/auth/login", json={"email": "purge_e2e@openpact.app", "password": "PurgePassword#2026"}).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+
+        child = parent_http.post("/children", json={"display_name": "Minh An"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600)
+        runtime = AgentRuntime(cfg)
+        runtime.client.enroll_claim(code, device_name="PC-Purge")
+        runtime.start(start_ws=True, start_ipc=False)
+        try:
+            assert _wait_until(lambda: runtime.websocket.connected, timeout=5.0)
+
+            # 1. Xóa qua WebSocket realtime
+            runtime.cache.record_block("domain", "tiktok.com", "Mạng xã hội · Phụ huynh")
+            runtime.event_queue.enqueue("blocked_domain", "tiktok.com")
+            assert runtime.cache.pending_event_count() >= 1 and len(runtime.cache.list_recent_blocks()) >= 1
+
+            assert parent_http.delete(f"/reports/children/{child['id']}/data").status_code == 200
+            assert _wait_until(
+                lambda: runtime.cache.pending_event_count() == 0 and len(runtime.cache.list_recent_blocks()) == 0,
+                timeout=4.5,
+            )
+
+            # 2. Tắt WS, giả lập Agent từng offline -> xóa lại trên server -> heartbeat kéo purge_before về dọn sạch
+            runtime.websocket.stop()
+            time.sleep(0.02)
+            runtime.cache.record_block("app", "game.exe", "Ứng dụng bị chặn · Phụ huynh")
+            runtime.event_queue.enqueue("blocked_app", "game.exe")
+            assert runtime.cache.pending_event_count() >= 1 and len(runtime.cache.list_recent_blocks()) >= 1
+
+            assert parent_http.delete(f"/reports/children/{child['id']}/data").status_code == 200
+            assert runtime.heartbeat.beat_once() is not None
+            assert runtime.cache.pending_event_count() == 0
+            assert runtime.cache.list_recent_blocks() == []
+        finally:
+            runtime.stop()

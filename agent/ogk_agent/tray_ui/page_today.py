@@ -44,6 +44,8 @@ class TodayPage(tk.Frame):
         self._break_mode = False
         self._after_id: str | None = None
         self._ring_photo: ImageTk.PhotoImage | None = None
+        self._latest_block_key: str = ""
+        self._dismissed_block_key: str = ""
 
         self._build()
 
@@ -74,6 +76,27 @@ class TodayPage(tk.Frame):
             tr, text="Mở hộp thư", command=lambda: self._on_open_request("inbox", ""),
             bg_outer=th["accent"], bg_fill="#ffffff", bg_hover="#eef2ff", fg=th["accent"],
             font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
+        ).pack(side=tk.RIGHT, padx=(10, 0))
+
+        self.pause_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#0f766e", radius=18, pad_x=18, pad_y=12)
+        pr = self.pause_banner.body
+        pause_left = tk.Frame(pr, bg="#0f766e")
+        pause_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(pause_left, text="⏸  ĐANG TẠM NGHỈ BẢO VỆ (2H)", font=(FONT_FAMILY, 8, "bold"), fg="#ccfbf1", bg="#0f766e").pack(anchor="w")
+        self.lbl_pause_banner = tk.Label(pause_left, text="", font=(FONT_FAMILY, 10, "bold"), fg="#ffffff", bg="#0f766e", anchor="w", wraplength=660, justify="left")
+        self.lbl_pause_banner.pack(anchor="w")
+
+        self.block_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#b45309", radius=18, pad_x=18, pad_y=12)
+        br = self.block_banner.body
+        block_left = tk.Frame(br, bg="#b45309")
+        block_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(block_left, text="🛡️  THÔNG BÁO CHẶN & QUY TẮC ÁP DỤNG (NT4)", font=(FONT_FAMILY, 8, "bold"), fg="#fef3c7", bg="#b45309").pack(anchor="w")
+        self.lbl_block_banner = tk.Label(block_left, text="", font=(FONT_FAMILY, 9, "bold"), fg="#ffffff", bg="#b45309", anchor="w", wraplength=620, justify="left")
+        self.lbl_block_banner.pack(anchor="w")
+        PillButton(
+            br, text="Đã hiểu", command=self._dismiss_block_banner,
+            bg_outer="#b45309", bg_fill="#ffffff", bg_hover="#fef3c7", fg="#92400e",
+            font=(FONT_FAMILY, 9, "bold"), pad_x=12, height=32,
         ).pack(side=tk.RIGHT, padx=(10, 0))
 
         self.hdr = tk.Frame(self, bg=th["bg"])
@@ -302,6 +325,34 @@ class TodayPage(tk.Frame):
         age_txt = f" · {age_label}" if age_label else ""
         self.badge_top.set_text_and_colors(f"Góc nhìn minh bạch của {dev_name}{age_txt}", bg_outer=th["bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
 
+        is_paused = bool(status.get("paused") or policy.get("paused") or q.get("paused"))
+        paused_until = str(status.get("paused_until") or policy.get("paused_until") or q.get("paused_until") or "")
+        if is_paused:
+            until_txt = f" đến {paused_until[:16].replace('T', ' ')} UTC" if paused_until else ""
+            self.lbl_pause_banner.configure(
+                text=f"Bố/Mẹ đang tạm tắt giới hạn & bộ lọc{until_txt}. Không trừ giờ sử dụng trong lúc tạm nghỉ."
+            )
+            self.pause_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+        else:
+            self.pause_banner.pack_forget()
+
+        recent_blocks_top = policy.get("recent_blocks") or []
+        if recent_blocks_top:
+            latest = recent_blocks_top[0]
+            bkey = f"{latest.get('ts', '')}|{latest.get('kind', '')}|{latest.get('subject', '')}|{latest.get('reason', '')}"
+            self._latest_block_key = bkey
+            if bkey != self._dismissed_block_key:
+                kind_lbl = "Trang web" if latest.get("kind") == "domain" else "Ứng dụng"
+                subj_txt = str(latest.get("subject", ""))
+                reason_txt = str(latest.get("reason", "")) or "Theo quy tắc bảo vệ hiện hành"
+                self.lbl_block_banner.configure(text=f"{kind_lbl} {subj_txt} đã bị chặn — {reason_txt}.")
+                self.block_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+            else:
+                self.block_banner.pack_forget()
+        else:
+            self._latest_block_key = ""
+            self.block_banner.pack_forget()
+
         if q.get("locked"):
             reason = q.get("lock_reason", "")
             r_text = LOCK_REASON_LABELS.get(reason, f"Đang tạm khóa ({reason})")
@@ -328,7 +379,14 @@ class TodayPage(tk.Frame):
 
         self.lbl_used_big.configure(text=format_duration(used))
         self.lbl_limit_right.configure(text=f"Hạn mức {format_duration(limit)}" if limit > 0 else "Chưa đặt hạn mức")
-        if q.get("locked") or (limit > 0 and rem <= 0):
+        if is_paused:
+            bar_color = th["mint_fg"]
+            self.badge_remaining.set_text_and_colors("Tạm nghỉ 2h", bg_outer=th["card_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
+        elif q.get("grace_active"):
+            bar_color = "#e11d48"
+            grace_rem = max(0, int(q.get("grace_remaining_sec", 0)))
+            self.badge_remaining.set_text_and_colors(f"Lưu bài ({grace_rem}s)", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
+        elif q.get("locked") or (limit > 0 and rem <= 0):
             bar_color = "#e11d48"
             self.badge_remaining.set_text_and_colors("Đã hết giờ", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
         elif limit > 0 and rem <= 15 * 60:
@@ -380,3 +438,7 @@ class TodayPage(tk.Frame):
                     tk.Label(row, text="Đã chặn", font=(FONT_FAMILY, 8, "bold"), fg=th["rose_fg"], bg=th["soft_item_bg"]).pack(side=tk.RIGHT)
         else:
             tk.Label(self.web_list_box, text="Chưa có dữ liệu.", font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"], anchor="w").pack(fill=tk.X)
+
+    def _dismiss_block_banner(self) -> None:
+        self._dismissed_block_key = self._latest_block_key
+        self.block_banner.pack_forget()

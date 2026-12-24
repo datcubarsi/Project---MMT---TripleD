@@ -21,3 +21,7 @@ __pycache__/
 
 # Logs
 *.log
+
+# Dev TLS certificates & local agent demo/test data
+server/certs/
+agent/demo_agent_data/

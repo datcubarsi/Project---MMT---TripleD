@@ -30,9 +30,18 @@ async def lifespan(_: FastAPI):
         log.warning("Đang dùng OGK_MASTER_KEY mặc định (chỉ dành cho dev). Production bắt buộc đặt khóa riêng.")
     Base.metadata.create_all(engine)  # giai đoạn đầu; về sau thay bằng Alembic migration
     with engine.begin() as conn:
-        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(children)"))}
-        if "age_group" not in cols:
+        child_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(children)"))}
+        if "age_group" not in child_cols:
             conn.execute(text("ALTER TABLE children ADD COLUMN age_group VARCHAR(16) NOT NULL DEFAULT '9-11'"))
+        if "paused_until" not in child_cols:
+            conn.execute(text("ALTER TABLE children ADD COLUMN paused_until DATETIME"))
+        if "data_purged_at" not in child_cols:
+            conn.execute(text("ALTER TABLE children ADD COLUMN data_purged_at DATETIME"))
+        user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(users)"))}
+        if "totp_secret" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN totp_secret TEXT"))
+        if "totp_enabled" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT 0"))
     task = asyncio.create_task(retention_loop())
     try:
         yield

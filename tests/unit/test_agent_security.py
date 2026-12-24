@@ -78,3 +78,33 @@ def test_dpapi_credential_store_roundtrip_and_encrypted_on_disk(tmp_path: Path):
     assert loaded == creds
     store.clear()
     assert store.load() is None
+
+
+def test_restrict_directory_acl_and_gen_dev_tls_pin(tmp_path: Path, monkeypatch):
+    """ACL SID chuẩn (F5) gọi icacls đúng tham số và script gen_dev_tls tạo chứng chỉ khớp SPKI pin."""
+    from types import SimpleNamespace
+    from cryptography import x509 as cx509
+    import ogk_agent.security.acl as acl_mod
+    from app.scripts.gen_dev_tls import generate_self_signed_tls
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(acl_mod.subprocess, "run", fake_run)
+    target = tmp_path / "agent_data"
+    ok = acl_mod.restrict_directory_acl(target)
+    if acl_mod.os.name == "nt":
+        assert ok is True
+        assert calls and calls[0][0] == "icacls"
+        assert "*S-1-5-18:(OI)(CI)F" in calls[0] and "*S-1-5-32-544:(OI)(CI)F" in calls[0]
+    else:
+        assert ok is False
+
+    info = generate_self_signed_tls(tmp_path / "certs", san_ips=("127.0.0.1", "10.0.0.5"))
+    cert_pem = Path(info["cert_path"]).read_bytes()
+    assert Path(info["key_path"]).exists()
+    cert_der = cx509.load_pem_x509_certificate(cert_pem).public_bytes(serialization.Encoding.DER)
+    assert verify_peer_cert_der(cert_der, [info["spki_pin"]]) is True

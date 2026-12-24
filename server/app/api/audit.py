@@ -14,9 +14,9 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 
 # Những hành động liên quan đến luật/quyền của trẻ, hiển thị cho trẻ
 CHILD_VISIBLE_ACTIONS = (
-    "policy.update", "command.create", "request.create", "request.decided",
+    "policy.update", "policy.pause", "child.update", "command.create", "request.create", "request.decided",
     "task.create", "task.complete", "task.decided", "task.delete",
-    "device.enroll", "device.revoke", "data.delete_all", "report.export",
+    "device.enroll", "device.revoke", "device.uninstall", "device.uninstall_failed", "data.delete_all", "report.export",
 )
 
 
@@ -48,3 +48,11 @@ def child_rules_log(child_id: str, limit: int = Query(50, ge=1, le=200), offset:
     return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "action": r.action,
              "by": "Con" if r.action in ("request.create", "task.complete") else "Phụ huynh", "old": r.old_value, "new": r.new_value}
             for r in rows]
+
+
+@router.get("/admin/all")
+def admin_all_audit(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+                    user: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    """Nhật ký kiểm toán toàn hệ thống chỉ dành cho vai trò `admin` (RBAC F5)."""
+    rows = db.scalars(select(AuditLog).order_by(desc(AuditLog.id)).limit(limit).offset(offset)).all()
+    return [_full(r) for r in rows]

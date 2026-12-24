@@ -191,3 +191,52 @@ def test_event_queue_sanitizes_urls_and_stores_offline_batch(tmp_path):
         }
     finally:
         cache.close()
+
+
+def test_quota_f1_parameters_grace_period_and_parent_pause(tmp_path):
+    """Kiểm tra F1 (cảnh báo 10/5/1p, idle 300s, ân hạn 60s) và F4 (Tạm nghỉ mở khóa & ngừng đếm giờ)."""
+    assert WARNING_MINUTES == (10, 5, 1)
+
+    cache = SQLiteCache(tmp_path / "grace_pause.db")
+    try:
+        pe = PolicyEnforcer(cache)
+        pe._data["schedule"] = ["1" * 48] * 7
+        pe._data["quota_weekday_min"] = 1
+        pe._data["quota_weekend_min"] = 1
+
+        events: list[tuple[str, str, int]] = []
+        notifs: list[tuple[str, str]] = []
+        qe = QuotaEnforcer(
+            cache,
+            pe,
+            lock_grace_sec=60,
+            enforce_os_lock=False,
+            on_event=lambda t, s, d: events.append((t, s, d)),
+            on_notify=lambda title, body: notifs.append((title, body)),
+        )
+        assert qe.idle_threshold_sec == 300
+
+        # Dùng hết 60s -> bước vào ân hạn 60s lưu bài, chưa khóa ngay
+        qe.tick(elapsed_sec=60, is_active=True)
+        st_grace = qe.get_status()
+        assert st_grace["locked"] is False
+        assert st_grace["grace_active"] is True
+        assert st_grace["grace_remaining_sec"] == 60
+        assert any("grace_60s" in subj for typ, subj, _ in events if typ == "quota_warning")
+
+        # Hết 60s ân hạn -> khóa với lý do quota_exceeded
+        qe.tick(elapsed_sec=60, is_active=True)
+        assert qe.get_status()["locked"] is True
+        assert qe.get_status()["lock_reason"] == "quota_exceeded"
+
+        # Bật tạm nghỉ 2h -> mở khóa trạng thái quota_exceeded và không cộng used_today_sec
+        with pe._lock:
+            pe._paused_until = datetime.now(timezone.utc) + timedelta(hours=2)
+        used_before = qe.get_status()["used_today_sec"]
+        qe.tick(elapsed_sec=30, is_active=True)
+        st_paused = qe.get_status()
+        assert st_paused["paused"] is True
+        assert st_paused["locked"] is False
+        assert st_paused["used_today_sec"] == used_before
+    finally:
+        cache.close()

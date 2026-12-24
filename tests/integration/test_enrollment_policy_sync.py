@@ -243,3 +243,32 @@ def test_e2e_ws_reconnect_and_ipc_sync_age_group_15_17_to_6_8(live_server: str, 
             runtime.stop()
     finally:
         parent_http.close()
+
+
+def test_e2e_legal_uninstall_requires_parent_password(live_server: str, make_agent_config):
+    """Quy trình gỡ cài đặt hợp pháp (F4): từ chối khi sai mật khẩu, thu hồi thiết bị và ghi audit khi đúng."""
+    parent_http, child = _setup_parent_and_child(live_server, email="e2e_uninstall@openpact.app")
+    try:
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600)
+        runtime = AgentRuntime(cfg)
+        try:
+            creds = runtime.client.enroll_claim(code, device_name="PC-Uninstall")
+
+            with pytest.raises(httpx.HTTPStatusError) as exc:
+                runtime.client.uninstall_device("e2e_uninstall@openpact.app", "WrongPass#1")
+            assert exc.value.response.status_code == 403
+
+            ok = runtime.client.uninstall_device("e2e_uninstall@openpact.app", "E2EPassword#2026")
+            assert ok["status"] == "uninstalled" and ok["device_id"] == creds.device_id
+
+            with pytest.raises(DeviceRevokedError):
+                runtime.client.fetch_policy()
+
+            audits = parent_http.get(f"/audit/children/{child['id']}/rules").json()
+            actions = {a["action"] for a in audits}
+            assert {"device.uninstall_failed", "device.uninstall"} <= actions
+        finally:
+            runtime.stop()
+    finally:
+        parent_http.close()

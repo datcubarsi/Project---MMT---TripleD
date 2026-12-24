@@ -344,3 +344,16 @@ class SQLiteCache:
                 (int(limit),),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def purge_child_activity(self) -> dict[str, int]:
+        """Xóa toàn bộ bộ đệm hoạt động của trẻ trên thiết bị ('Xóa toàn bộ dữ liệu của con tôi' — F3)."""
+        with self._lock:
+            ev_count = self._conn.execute("DELETE FROM event_queue").rowcount
+            blk_count = self._conn.execute("DELETE FROM recent_blocks").rowcount
+            q_count = self._conn.execute("DELETE FROM quota_state").rowcount
+            self._conn.commit()
+            return {
+                "events": max(0, int(ev_count)),
+                "blocks": max(0, int(blk_count)),
+                "quota_rows": max(0, int(q_count)),
+            }

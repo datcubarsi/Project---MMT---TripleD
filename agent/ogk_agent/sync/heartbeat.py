@@ -32,6 +32,8 @@ class HeartbeatWorker:
         on_policy_fetched: Callable[[dict[str, Any]], bool],
         on_command: Callable[[dict[str, Any]], None],
         on_revoked: Callable[[], None] | None = None,
+        on_purge_cache: Callable[[str | None], None] | None = None,
+        on_beat: Callable[[], None] | None = None,
         interval_sec: int = 60,
     ) -> None:
         self.cache = cache
@@ -40,6 +42,8 @@ class HeartbeatWorker:
         self._on_policy_fetched = on_policy_fetched
         self._on_command = on_command
         self._on_revoked = on_revoked
+        self._on_purge_cache = on_purge_cache
+        self._on_beat = on_beat
         self.interval_sec = max(5, int(interval_sec))
 
         self._stop = threading.Event()
@@ -104,10 +108,23 @@ class HeartbeatWorker:
         if resp.get("clock_skew_sec") is not None:
             self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
 
+        # Đồng bộ yêu cầu xóa dữ liệu trẻ nếu có khi agent từng offline
+        purge_before = resp.get("purge_before")
+        if purge_before and self._on_purge_cache:
+            last_purged = self.cache.get_meta("last_purged_at")
+            if str(purge_before) != str(last_purged or ""):
+                self._on_purge_cache(str(purge_before))
+
         # Kiểm tra lệch phiên bản policy
         server_ver = resp.get("policy_version")
         if server_ver is not None and int(server_ver) != local_ver:
             self.sync_policy(force=False)
+
+        if self._on_beat:
+            try:
+                self._on_beat()
+            except Exception as exc:
+                log.debug("Lỗi callback on_beat: %s", exc)
 
         # Xử lý các lệnh đang chờ (kênh dự phòng khi WebSocket ngắt)
         for cmd in resp.get("commands") or []:

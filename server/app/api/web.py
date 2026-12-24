@@ -378,6 +378,12 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
     age_group = child.age_group if child.age_group in AGE_GROUP_LABELS else DEFAULT_AGE_GROUP
     base_limit_min = pol_vm.weekend_limit_min if local_now.weekday() >= 5 else pol_vm.weekday_limit_min
     daily_limit_min = base_limit_min + bonus_min
+    paused_until_dt = child.paused_until if child.paused_until and child.paused_until > utcnow() else None
+    paused_until_str = (
+        paused_until_dt.replace(tzinfo=timezone.utc).astimezone().strftime("%H:%M %d/%m")
+        if paused_until_dt is not None
+        else None
+    )
 
     return {
         "id": child.id,
@@ -388,8 +394,8 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "active_device_count": active_count,
         "online": any_online,
         "locked": any_locked,
-        "paused": False,
-        "paused_until": None,
+        "paused": paused_until_dt is not None,
+        "paused_until": paused_until_str,
         "bonus_min": bonus_min,
         "used_today_sec": used_today_sec,
         "used_today_str": _fmt_sec(used_today_sec),
@@ -697,6 +703,34 @@ def _format_audit_entry(
         badge_class = "tinted-rose"
         detail = "Đã xóa toàn bộ lịch sử hoạt động cũ của con"
 
+    elif action == "policy.pause":
+        hrs = int(new.get("hours") or 0)
+        if hrs > 0:
+            action_label = "Tạm nghỉ kiểm soát"
+            badge_class = "tinted-emerald"
+            detail = f"Bật chế độ tạm dừng toàn bộ kiểm soát trong {hrs} giờ"
+        else:
+            action_label = "Bật lại kiểm soát"
+            badge_class = "tinted-indigo"
+            detail = "Đã tắt chế độ tạm nghỉ, áp dụng lại quy tắc bảo vệ"
+
+    elif action == "device.uninstall":
+        action_label = "Gỡ cài đặt Agent"
+        badge_class = "tinted-slate"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị"
+        detail = f"Phụ huynh xác nhận mật khẩu gỡ cài đặt hợp lệ trên {dev_name}"
+
+    elif action == "device.uninstall_failed":
+        action_label = "Thử gỡ Agent không hợp lệ"
+        badge_class = "tinted-rose"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị"
+        detail = f"Phát hiện nhập sai email hoặc mật khẩu phụ huynh khi gỡ cài đặt trên {dev_name}"
+
+    elif action == "child.update":
+        action_label = "Đổi nhóm tuổi"
+        badge_class = "tinted-indigo"
+        detail = f"Chuyển nhóm tuổi từ {old.get('age_group', '?')} sang {new.get('age_group', '?')}"
+
     actor_user = users_map.get(row.actor_id) if row.actor_id else None
     if is_parent:
         if action in ("request.create", "task.complete"):
@@ -794,7 +828,7 @@ def _user_vm(user: User) -> dict[str, Any]:
         "email": user.email,
         "full_name": user.full_name,
         "role": user.role,
-        "totp_enabled": False,
+        "totp_enabled": bool(getattr(user, "totp_enabled", False)),
     }
 
 

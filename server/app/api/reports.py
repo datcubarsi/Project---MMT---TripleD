@@ -66,10 +66,13 @@ def delete_all_data(child_id: str, request: Request, user: User = Depends(requir
                     db: Session = Depends(get_db)):
     """'Xóa toàn bộ dữ liệu của con tôi'. Server xóa ngay; đồng thời đẩy lệnh purge_cache để agent xóa bộ đệm cục bộ."""
     child = child_for_parent(db, user, child_id)
+    now = utcnow()
     counts = delete_child_data(db, child.id)
+    child.data_purged_at = now
     write_audit(db, action="data.delete_all", ip=client_ip(request), actor_id=user.id, target=f"child:{child.id}",
                 new=counts)
     device_ids = db.scalars(select(Device.id).where(Device.child_id == child.id, Device.status == "active")).all()
     db.commit()
-    notified = sum(push_from_sync(i, {"type": "purge_cache"}) for i in device_ids)
-    return {"deleted": counts, "devices_notified": notified, "devices_total": len(device_ids)}
+    purged_iso = now.isoformat() + "Z"
+    notified = sum(push_from_sync(i, {"type": "purge_cache", "purged_at": purged_iso}) for i in device_ids)
+    return {"deleted": counts, "devices_notified": notified, "devices_total": len(device_ids), "purged_at": purged_iso}

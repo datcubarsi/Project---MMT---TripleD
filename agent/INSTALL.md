@@ -77,3 +77,16 @@ python -m ogk_agent.service stop
 python -m ogk_agent.service remove
 ```
 
+## 5. Bảo vệ nâng cao, Gỡ cài đặt hợp pháp & HTTPS TLS Pinning
+
+- **Khóa quyền thư mục dữ liệu (ACL SYSTEM + Administrators — F5):**
+  `python -m ogk_agent.service protect-dir` (hoặc thêm `--lock-acl` khi chạy `run` / `--machine-scope` khi `enroll`)
+- **Khóa chống tự ý đổi DNS thủ công (Windows Firewall Outbound UDP/TCP 53 — F2):**
+  `python -m ogk_agent.service run --tray --system-dns --lock-dns`
+- **Chống ẩn Tray minh bạch (F5):**
+  Thêm `--require-tray` khi chạy `run --tray` để Agent tự dừng nếu Tray không khởi tạo được hoặc bị tắt bất thường.
+- **Gỡ cài đặt hợp pháp (F4 — bắt buộc xác nhận email + mật khẩu phụ huynh):**
+  `python -m ogk_agent.service uninstall --email <email_phu_huynh>`
+- **TLS Pinning khi chạy Server HTTPS (`gen_dev_tls.py`):**
+  Đặt biến môi trường `$env:OGK_TLS_PINS = "sha256/<PIN_TU_GEN_DEV_TLS>"` trước khi chạy Agent.
+

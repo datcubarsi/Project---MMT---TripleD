@@ -74,10 +74,13 @@ class AgentConfig:
 
     # Thực thi
     quota_tick_sec: int = 1
-    idle_threshold_sec: int = 60
+    idle_threshold_sec: int = 300       # 5 phút không thao tác -> không tính giờ sử dụng (F1)
+    quota_lock_grace_sec: int = 60      # 60 giây ân hạn để trẻ lưu bài khi hết giờ (F1)
     app_scan_interval_sec: float = 2.5
     enforce_os_lock: bool = False       # Bật True để gọi LockWorkStation() thật trên Windows
     enforce_app_kill: bool = True
+    lock_system_dns: bool = False       # Bật True để tự kiểm tra chống đổi DNS thủ công & chặn port 53 ngoài
+    enforce_restricted_acl: bool = False
 
     # Local IPC cho Tray UI (Session 1 <-> Service Session 0)
     ipc_host: str = "127.0.0.1"
@@ -165,10 +168,13 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
         events_max_queue=int(os.getenv("OGK_EVENTS_MAX_QUEUE", "10000")),
         ws_ping_interval_sec=int(os.getenv("OGK_WS_PING_INTERVAL", "25")),
         quota_tick_sec=int(os.getenv("OGK_QUOTA_TICK_SEC", "1")),
-        idle_threshold_sec=int(os.getenv("OGK_IDLE_THRESHOLD_SEC", "60")),
+        idle_threshold_sec=int(os.getenv("OGK_IDLE_THRESHOLD_SEC", "300")),
+        quota_lock_grace_sec=int(os.getenv("OGK_LOCK_GRACE_SEC", "60")),
         app_scan_interval_sec=float(os.getenv("OGK_APP_SCAN_INTERVAL", "2.5")),
         enforce_os_lock=_env_bool("OGK_ENFORCE_OS_LOCK", bool(saved.get("enforce_os_lock", False))),
         enforce_app_kill=_env_bool("OGK_ENFORCE_APP_KILL", True),
+        lock_system_dns=_env_bool("OGK_LOCK_SYSTEM_DNS", False),
+        enforce_restricted_acl=_env_bool("OGK_ENFORCE_ACL", False),
         ipc_host=os.getenv("OGK_IPC_HOST", "127.0.0.1"),
         ipc_port=int(os.getenv("OGK_IPC_PORT", str(saved.get("ipc_port", 47831)))),
         categories_csv=Path(cat_env) if cat_env else _find_data_file("categories.csv"),

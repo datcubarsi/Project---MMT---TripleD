@@ -154,3 +154,55 @@ def test_aes_gcm_encryption_at_rest_for_sensitive_fields(db_session):
     db_session.expire_all()
     assert db_session.get(Child, child.id).display_name == "Minh Khôi Bí Mật"
     assert db_session.get(ChildRequest, req.id).message == "Xin thêm giờ làm bài Toán"
+
+
+def test_totp_2fa_setup_enable_login_and_disable(client: TestClient):
+    """TOTP 2FA (F5 Điểm cộng): tạo khóa, xác nhận 6 số để bật, chặn đăng nhập thiếu mã và tắt khi xác nhận đúng."""
+    import time
+    from app.security.totp import _totp_at
+
+    assert client.post(
+        "/auth/register",
+        json={"email": "2fa_parent@openpact.app", "full_name": "Phụ huynh 2FA", "password": "VeryStrong#2026"},
+    ).status_code == 201
+    r_log = client.post("/auth/login", json={"email": "2fa_parent@openpact.app", "password": "VeryStrong#2026"})
+    assert r_log.status_code == 200
+    csrf = r_log.json()["csrf_token"]
+    client.headers.update({"X-CSRF-Token": csrf})
+
+    setup = client.post("/auth/2fa/setup")
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    assert setup.json()["otpauth_uri"].startswith("otpauth://totp/")
+
+    # Sai mã -> 400
+    assert client.post("/auth/2fa/enable", json={"code": "000000"}).status_code == 400
+
+    # Đúng mã -> bật thành công
+    valid_code = _totp_at(secret, int(time.time() // 30))
+    assert client.post("/auth/2fa/enable", json={"code": valid_code}).status_code == 200
+    assert client.get("/auth/me").json()["totp_enabled"] is True
+
+    # Đăng xuất -> đăng nhập lại thiếu totp_code bị từ chối 401
+    assert client.post("/auth/logout").status_code == 204
+    missing = client.post("/auth/login", json={"email": "2fa_parent@openpact.app", "password": "VeryStrong#2026"})
+    assert missing.status_code == 401 and "TOTP" in missing.text
+
+    # Có mã hợp lệ -> đăng nhập thành công
+    valid_code2 = _totp_at(secret, int(time.time() // 30))
+    ok = client.post(
+        "/auth/login",
+        json={"email": "2fa_parent@openpact.app", "password": "VeryStrong#2026", "totp_code": valid_code2},
+    )
+    assert ok.status_code == 200 and ok.json()["user"]["totp_enabled"] is True
+    client.headers.update({"X-CSRF-Token": ok.json()["csrf_token"]})
+
+    # Tắt 2FA đòi mật khẩu + mã TOTP
+    assert client.post("/auth/2fa/disable", json={"password": "WrongPass#1", "code": valid_code2}).status_code == 400
+    assert client.post("/auth/2fa/disable", json={"password": "VeryStrong#2026", "code": valid_code2}).status_code == 200
+    assert client.get("/auth/me").json()["totp_enabled"] is False
+
+    # Sau khi tắt 2FA có thể đăng nhập không cần mã
+    assert client.post("/auth/logout").status_code == 204
+    after = client.post("/auth/login", json={"email": "2fa_parent@openpact.app", "password": "VeryStrong#2026"})
+    assert after.status_code == 200

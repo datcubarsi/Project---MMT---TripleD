@@ -95,6 +95,7 @@ class AppController:
         self._on_blocked = on_blocked
 
         self._lock = threading.RLock()
+        self._paused: bool = False
         self._mode: str = "blocklist"
         self._rules: list[AppRuleItem] = []
         self._rule_names: set[str] = set()
@@ -108,6 +109,10 @@ class AppController:
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def set_paused(self, paused: bool) -> None:
+        with self._lock:
+            self._paused = bool(paused)
 
     def update_policy(self, policy_data: dict[str, Any]) -> None:
         mode = str(policy_data.get("app_mode", "blocklist")).strip().lower()
@@ -185,6 +190,8 @@ class AppController:
         """Kiểm tra ứng dụng có bị chặn hay không; trả về `(blocked, reason)`."""
         norm = _norm_app_name(name)
         with self._lock:
+            if self._paused:
+                return False, "parent_paused"
             mode = self._mode
             rule_names = set(self._rule_names)
             rule_hashes = set(self._rule_hashes)

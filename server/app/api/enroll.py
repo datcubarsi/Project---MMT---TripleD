@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -15,8 +15,9 @@ from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.device import Device, DeviceToken, EnrollCode
 from app.models.user import User
 from app.security.deps import client_ip, hash_token, require_csrf, require_role
-from app.security.devices_auth import authenticate_device_token, issue_token_pair
+from app.security.devices_auth import authenticate_device_token, get_current_device, issue_token_pair
 from app.security.ownership import child_for_parent, device_for_parent
+from app.security.passwords import verify_password
 from app.security.rate_limit import rate_limit
 from app.services.audit import write_audit
 from app.services.policy_signer import derive_device_key
@@ -43,6 +44,11 @@ class ClaimIn(BaseModel):
 
 class RefreshIn(BaseModel):
     refresh_token: str = Field(min_length=20, max_length=200)
+
+
+class UninstallIn(BaseModel):
+    parent_email: EmailStr
+    parent_password: str = Field(min_length=1, max_length=128)
 
 
 @router.post("/code", dependencies=[Depends(require_csrf)])
@@ -137,3 +143,41 @@ def revoke_device(device_id: str, request: Request, user: User = Depends(require
     db.commit()
     push_from_sync(device.id, {"type": "revoked"})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/uninstall")
+def legal_uninstall(
+    body: UninstallIn,
+    request: Request,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+):
+    """Quy trình gỡ cài đặt hợp pháp trên máy trẻ (F4): phải nhập đúng mật khẩu phụ huynh và ghi sự kiện gỡ."""
+    parent = db.get(User, device.parent_id)
+    if (
+        parent is None
+        or parent.email.lower() != body.parent_email.lower()
+        or not verify_password(body.parent_password, parent.password_hash)
+    ):
+        write_audit(
+            db,
+            action="device.uninstall_failed",
+            ip=client_ip(request),
+            target=f"child:{device.child_id}",
+            new={"device_id": device.id},
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Email hoặc mật khẩu phụ huynh không đúng.")
+
+    device.status = "revoked"
+    db.execute(update(DeviceToken).where(DeviceToken.device_id == device.id).values(revoked=True))
+    write_audit(
+        db,
+        action="device.uninstall",
+        ip=client_ip(request),
+        actor_id=parent.id,
+        target=f"child:{device.child_id}",
+        new={"device_id": device.id, "device_name": device.name},
+    )
+    db.commit()
+    return {"status": "uninstalled", "device_id": device.id}

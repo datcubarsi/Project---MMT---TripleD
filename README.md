@@ -171,7 +171,28 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
 
 ---
 
-## 5. Xử lý nhanh các lỗi thường gặp
+## 5. Tính năng bảo mật & Vận hành nâng cao (HTTPS / ACL / Chống vượt DNS / Gỡ cài đặt)
+
+- **Chạy Server qua HTTPS/TLS nội bộ + lấy SPKI Pin cho Agent:**
+  ```powershell
+  python server\app\scripts\gen_dev_tls.py --out server\certs --hosts 127.0.0.1,<IP_MAY_1>
+  ```
+  Script tạo `cert.pem`, `key.pem` (TLS 1.2+) và in sẵn câu lệnh chạy `uvicorn --ssl-keyfile ... --ssl-certfile ...` cùng biến `$env:OGK_TLS_PINS` để Agent ghim khóa công khai (SPKI pinning).
+- **Khóa DNS hệ thống & chống ẩn Tray (trên máy con, quyền Admin):**
+  ```powershell
+  python -m ogk_agent.service run --dns-port 53 --system-dns --lock-dns --lock-acl --require-tray
+  ```
+  - `--lock-dns`: kiểm tra định kỳ và bật tường lửa chặn DNS ra ngoài (`UDP/TCP 53`) nếu trẻ tự đổi DNS thủ công.
+  - `--lock-acl`: dùng `icacls` giới hạn thư mục dữ liệu Agent chỉ cho `SYSTEM` & `Administrators`.
+  - `--require-tray`: tự động dừng Agent nếu Tray UI không mở được hoặc bị đóng bất thường (chống chạy ẩn).
+- **Gỡ cài đặt hợp pháp (yêu cầu email + mật khẩu phụ huynh):**
+  ```powershell
+  python -m ogk_agent.service uninstall --email <email_phu_huynh>
+  ```
+
+---
+
+## 6. Xử lý nhanh các lỗi thường gặp
 
 | Lỗi gặp phải | Cách sửa nhanh |
 | :--- | :--- |

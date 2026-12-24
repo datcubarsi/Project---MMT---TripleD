@@ -207,3 +207,60 @@ def test_e2e_reward_task_sync_between_server_and_agent(live_server: str, make_ag
             assert {"task.create", "task.complete", "task.decided"} <= {a["action"] for a in audits}
         finally:
             runtime.stop()
+
+
+def test_e2e_parent_pause_nt1_startup_and_nt4_block_explanation(live_server: str, make_agent_config):
+    """Kiểm tra NT1 (thông báo khởi động), NT4 (lý do + người đặt luật khi chặn) và F4 (Tạm nghỉ 2h đồng bộ WS)."""
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "pause_nt4_parent@openpact.app",
+            "full_name": "Pause Parent",
+            "password": "PausePass#2026!",
+        })
+        login = parent_http.post(
+            "/auth/login",
+            json={"email": "pause_nt4_parent@openpact.app", "password": "PausePass#2026!"},
+        ).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+
+        child = parent_http.post("/children", json={"display_name": "Bé An", "age_group": "9-11"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600)
+        runtime = AgentRuntime(cfg)
+        runtime.client.enroll_claim(code, device_name="PC-An")
+        runtime.start(start_ws=True, start_ipc=False)
+        try:
+            # NT1: thông báo minh bạch khi khởi động
+            startup_notifs = runtime.drain_notifications()
+            assert any("đang hoạt động" in n["title"].lower() for n in startup_notifs)
+
+            assert _wait_until(lambda: runtime.websocket.connected, timeout=5.0)
+            assert _wait_until(lambda: runtime.policy.version >= 1, timeout=4.5)
+
+            # NT4: khi chặn web hoặc app, thông báo & recent_blocks nêu rõ lý do + người đặt luật
+            runtime.dns_proxy._on_domain_blocked("tiktok.com", runtime.blocklist.evaluate("tiktok.com"))
+            runtime.app_control._on_blocked("badgame.exe", "blocked_app_sha256")
+            blk_notifs = runtime.drain_notifications()
+            assert any("Người đặt luật" in n["body"] and "tiktok.com" in n["body"] for n in blk_notifs)
+            assert any("Người đặt luật" in n["body"] and "SHA-256" in n["body"] for n in blk_notifs)
+            blocks = runtime.cache.list_recent_blocks(limit=10)
+            assert any(b["subject"] == "tiktok.com" and "Phụ huynh" in b["reason"] for b in blocks)
+            assert any(b["subject"] == "badgame.exe" and "Phụ huynh" in b["reason"] for b in blocks)
+
+            # F4: Phụ huynh bấm Tạm nghỉ 2h -> Agent tắt chặn qua WebSocket < 5s
+            assert parent_http.post(f"/policy/children/{child['id']}/pause?hours=2").status_code == 200
+            assert _wait_until(
+                lambda: runtime.policy.is_paused and runtime.dns_proxy._paused and runtime.app_control._paused,
+                timeout=4.5,
+            )
+            assert runtime.app_control.is_blocked("roblox.exe", None) == (False, "parent_paused")
+
+            # Tắt tạm nghỉ -> bật lại quy tắc kiểm soát
+            assert parent_http.post(f"/policy/children/{child['id']}/pause?hours=0").status_code == 200
+            assert _wait_until(
+                lambda: (not runtime.policy.is_paused) and (not runtime.dns_proxy._paused) and (not runtime.app_control._paused),
+                timeout=4.5,
+            )
+        finally:
+            runtime.stop()

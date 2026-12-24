@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db, utcnow
+from app.models.child import Child
 from app.models.command import Command
 from app.models.device import Device
 from app.models.user import User
@@ -69,6 +70,8 @@ def heartbeat(body: HeartbeatIn, device: Device = Depends(get_current_device), d
         device.clock_skew_sec = skew
 
     pol = get_or_create_policy(db, device.child_id)
+    child = db.get(Child, device.child_id)
+    purge_before = child.data_purged_at.isoformat() + "Z" if (child and child.data_purged_at) else None
     cmds = db.scalars(
         select(Command).where(
             Command.device_id == device.id, Command.status.in_(("pending", "delivered")),
@@ -84,6 +87,7 @@ def heartbeat(body: HeartbeatIn, device: Device = Depends(get_current_device), d
         "server_time": now.isoformat() + "Z",
         "clock_skew_sec": skew,
         "policy_version": pol.version,
+        "purge_before": purge_before,
         "commands": [command_message(c) for c in cmds],
     }
 

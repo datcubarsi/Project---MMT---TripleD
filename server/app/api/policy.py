@@ -1,9 +1,11 @@
 """Chính sách: phụ huynh đặt luật, trẻ xem luật của mình (NT5), agent tải bản đã ký (HMAC)."""
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import get_db, utcnow
 from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.device import Device
 from app.models.user import User
@@ -65,13 +67,59 @@ def device_policy(version: int | None = None, device: Device = Depends(get_curre
     child = db.get(Child, device.child_id)
     age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
     d_age = defaults_for_age_group(age_group)
+    paused_until = (
+        child.paused_until.isoformat() + "Z"
+        if (child is not None and child.paused_until is not None and child.paused_until > utcnow())
+        else None
+    )
     return {
         "up_to_date": False,
         "child_id": device.child_id,
         "age_group": age_group,
         "daily_limit_min": d_age["daily_limit_min"],
+        "paused_until": paused_until,
         "version": pol.version,
         "data": data,
         # agent tự dựng lại chuỗi chuẩn {"child_id","version","data"} (sort_keys, không khoảng trắng) rồi so HMAC
         "signature": sign_policy(device.id, device.child_id, pol.version, data),
+    }
+
+
+@router.post("/children/{child_id}/pause", dependencies=[Depends(require_csrf)])
+def pause_child(
+    child_id: str,
+    request: Request,
+    hours: int = Query(2, ge=0, le=24),
+    user: User = Depends(require_role("parent")),
+    db: Session = Depends(get_db),
+):
+    """Tạm nghỉ kiểm soát trong `hours` giờ (mặc định 2h; `hours=0` để bật lại ngay), có ghi audit và đẩy xuống Agent."""
+    child = child_for_parent(db, user, child_id)
+    old_until = child.paused_until.isoformat() + "Z" if child.paused_until else None
+    new_dt = utcnow() + timedelta(hours=hours) if hours > 0 else None
+    child.paused_until = new_dt
+
+    pol = get_or_create_policy(db, child.id, age_group=child.age_group)
+    pol.version += 1
+    pol.updated_at = utcnow()
+    pol.updated_by = user.id
+
+    new_until = new_dt.isoformat() + "Z" if new_dt else None
+    write_audit(
+        db,
+        action="policy.pause",
+        ip=client_ip(request),
+        actor_id=user.id,
+        target=f"child:{child.id}",
+        old={"paused_until": old_until},
+        new={"hours": hours, "paused_until": new_until},
+    )
+    db.commit()
+    notified = notify_policy_changed(db, child.id, pol.version)
+    return {
+        "child_id": child.id,
+        "paused": new_dt is not None,
+        "paused_until": new_until,
+        "policy_version": pol.version,
+        "devices_notified": notified,
     }

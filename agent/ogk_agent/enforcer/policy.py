@@ -131,9 +131,20 @@ class PolicyEnforcer:
         self._child_id: str = ""
         saved_age = cache.get_meta("age_group") if age_group is None else age_group
         self._age_group: str = normalize_age_group(saved_age)
+        self._paused_until: datetime | None = self._parse_utc_iso(cache.get_meta("paused_until"))
         self._data: dict[str, Any] = default_policy_data(self._age_group)
         self._updated_at: str = ""
         self._subscribers: list[Callable[[dict[str, Any], int], None]] = []
+
+    @staticmethod
+    def _parse_utc_iso(raw: str | None) -> datetime | None:
+        if not raw:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(raw).rstrip("Z"))
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        except ValueError:
+            return None
 
     def subscribe(self, callback: Callable[[dict[str, Any], int], None]) -> None:
         """Đăng ký hàm nhận thông báo mỗi khi chính sách thay đổi."""
@@ -175,12 +186,32 @@ class PolicyEnforcer:
         with self._lock:
             return defaults_for_age_group(self._age_group)["daily_limit_min"]
 
+    @property
+    def is_paused(self) -> bool:
+        with self._lock:
+            until = self._paused_until
+        if until is None:
+            return False
+        return self.adjusted_utc_now() < until
+
+    @property
+    def paused_until_iso(self) -> str | None:
+        with self._lock:
+            until = self._paused_until
+        if until is None or self.adjusted_utc_now() >= until:
+            return None
+        return until.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+
     def set_age_group(self, age_group: str | None, *, reset_defaults: bool = False) -> str:
         """Cập nhật nhóm tuổi hiện tại của trẻ (và nạp hạn mức mặc định nếu chưa có policy riêng)."""
         norm = normalize_age_group(age_group)
         self.cache.set_meta("age_group", norm)
+        if age_group is None and reset_defaults:
+            self.cache.set_meta("paused_until", "")
         with self._lock:
             self._age_group = norm
+            if age_group is None and reset_defaults:
+                self._paused_until = None
             if reset_defaults and self._version == 0:
                 self._data = default_policy_data(norm)
         return norm
@@ -193,6 +224,9 @@ class PolicyEnforcer:
                 self._age_group = normalize_age_group(saved_age)
                 if self._version == 0:
                     self._data = default_policy_data(self._age_group)
+        saved_pause = self._parse_utc_iso(self.cache.get_meta("paused_until"))
+        with self._lock:
+            self._paused_until = saved_pause
 
         cached: CachedPolicy | None = self.cache.load_policy()
         if cached is None:
@@ -242,11 +276,16 @@ class PolicyEnforcer:
         norm_age = normalize_age_group(raw_age) if raw_age is not None else None
         if norm_age is not None:
             self.cache.set_meta("age_group", norm_age)
+        paused_dt = self._parse_utc_iso(payload.get("paused_until")) if "paused_until" in payload else self._paused_until
+        if "paused_until" in payload:
+            self.cache.set_meta("paused_until", str(payload.get("paused_until") or ""))
         with self._lock:
             self._child_id = saved.child_id
             self._version = saved.version
             self._data = saved.data
             self._updated_at = saved.updated_at
+            if "paused_until" in payload:
+                self._paused_until = paused_dt
             if norm_age is not None:
                 self._age_group = norm_age
 

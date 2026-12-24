@@ -28,6 +28,7 @@ from app.security.deps import (
 )
 from app.security.passwords import burn_time, hash_password, needs_rehash, verify_password
 from app.security.rate_limit import rate_limit
+from app.security.totp import build_otpauth_uri, generate_totp_secret, verify_totp_code
 from app.services.audit import write_audit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -61,6 +62,16 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(max_length=settings.max_password_length)
+    totp_code: str | None = Field(None, max_length=16)
+
+
+class TotpEnableIn(BaseModel):
+    code: str = Field(min_length=6, max_length=16)
+
+
+class TotpDisableIn(BaseModel):
+    password: str = Field(max_length=settings.max_password_length)
+    code: str = Field(min_length=6, max_length=16)
 
 
 class ChangePasswordIn(BaseModel):
@@ -78,6 +89,7 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     role: str
+    totp_enabled: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -181,6 +193,15 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         db.commit()
         raise _login_failed()
 
+    if user.totp_enabled and user.totp_secret:
+        if not verify_totp_code(user.totp_secret, body.totp_code):
+            write_audit(db, action="auth.login_failed", ip=ip, actor_id=user.id, new={"reason": "bad_totp"})
+            db.commit()
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Tài khoản đang bật xác thực 2 bước TOTP. Vui lòng nhập đúng mã TOTP 6 số.",
+            )
+
     # Thành công
     user.failed_attempts = 0
     user.locked_until = None
@@ -239,3 +260,58 @@ def change_password(
     write_audit(db, action="auth.password_changed", ip=client_ip(request), actor_id=user.id, target=user.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/2fa/setup")
+def setup_2fa(
+    request: Request,
+    sess: AuthSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    """Tạo khóa TOTP bí mật mới để người dùng quét/nhập vào ứng dụng Authenticator."""
+    user = db.get(User, sess.user_id)
+    secret = generate_totp_secret()
+    user.totp_secret = secret
+    user.totp_enabled = False
+    write_audit(db, action="auth.2fa_setup", ip=client_ip(request), actor_id=user.id, target=user.id)
+    db.commit()
+    return {"secret": secret, "otpauth_uri": build_otpauth_uri(secret, user.email)}
+
+
+@router.post("/2fa/enable")
+def enable_2fa(
+    body: TotpEnableIn,
+    request: Request,
+    sess: AuthSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    """Xác nhận mã TOTP 6 số đầu tiên để kích hoạt bảo vệ 2 lớp."""
+    user = db.get(User, sess.user_id)
+    if not user.totp_secret:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Hãy tạo khóa bí mật TOTP trước.")
+    if not verify_totp_code(user.totp_secret, body.code):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mã TOTP không đúng hoặc đã hết hạn.")
+    user.totp_enabled = True
+    write_audit(db, action="auth.2fa_enabled", ip=client_ip(request), actor_id=user.id, target=user.id)
+    db.commit()
+    return {"totp_enabled": True}
+
+
+@router.post("/2fa/disable")
+def disable_2fa(
+    body: TotpDisableIn,
+    request: Request,
+    sess: AuthSession = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    """Tắt xác thực 2 bước TOTP (yêu cầu đúng mật khẩu hiện tại và mã TOTP)."""
+    user = db.get(User, sess.user_id)
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mật khẩu hiện tại không đúng.")
+    if user.totp_enabled and not verify_totp_code(user.totp_secret, body.code):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mã TOTP không đúng.")
+    user.totp_enabled = False
+    user.totp_secret = None
+    write_audit(db, action="auth.2fa_disabled", ip=client_ip(request), actor_id=user.id, target=user.id)
+    db.commit()
+    return {"totp_enabled": False}

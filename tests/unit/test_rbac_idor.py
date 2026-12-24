@@ -109,3 +109,32 @@ def test_device_token_revocation_and_expiration(db_session, parent_client: TestC
     dev.status = "revoked"
     db_session.commit()
     assert authenticate_device_token(db_session, access_tok, kind="access") is None
+
+
+def test_admin_role_audit_endpoint_and_non_admin_denied(db_session, parent_client: TestClient):
+    """Vai trò admin xem được GET /audit/admin/all, còn parent và child-view bị chặn 403 (F5 RBAC)."""
+    from app.models.user import User
+
+    c1 = parent_client.post("/children", json={"display_name": "Bé Bi"}).json()
+    parent_client.post(f"/children/{c1['id']}/view-account", json={"email": "bi_view@openpact.app", "password": "BiViewPass#2026"})
+
+    # Parent không có quyền admin -> 403
+    assert parent_client.get("/audit/admin/all").status_code == 403
+
+    # Child-view không có quyền admin -> 403
+    with TestClient(app) as child_tc:
+        c_log = child_tc.post("/auth/login", json={"email": "bi_view@openpact.app", "password": "BiViewPass#2026"})
+        assert c_log.status_code == 200
+        assert child_tc.get("/audit/admin/all").status_code == 403
+
+    # Admin -> 200 và đọc được log hệ thống
+    with TestClient(app) as admin_tc:
+        _register_and_login(admin_tc, "sec_admin@openpact.app", "AdminStrong#2026", "Admin")
+        u = db_session.query(User).filter(User.email == "sec_admin@openpact.app").one()
+        u.role = "admin"
+        db_session.commit()
+
+        res = admin_tc.get("/audit/admin/all")
+        assert res.status_code == 200
+        actions = {item["action"] for item in res.json()}
+        assert "child.create" in actions

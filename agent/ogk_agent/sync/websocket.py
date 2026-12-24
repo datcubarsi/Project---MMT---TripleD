@@ -41,6 +41,7 @@ class WebSocketWorker:
         on_revoked: Callable[[], None],
         on_sync_requested: Callable[[], None] | None = None,
         on_task_updated: Callable[[dict[str, Any]], None] | None = None,
+        on_purge_cache: Callable[[str | None], None] | None = None,
     ) -> None:
         self.config = config
         self.cache = cache
@@ -50,6 +51,7 @@ class WebSocketWorker:
         self._on_revoked = on_revoked
         self._on_sync_requested = on_sync_requested
         self._on_task_updated = on_task_updated
+        self._on_purge_cache = on_purge_cache
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -209,6 +211,12 @@ class WebSocketWorker:
             log.info("Nhận thông báo task_updated (event=%s) qua WebSocket", msg.get("event"))
             if self._on_task_updated:
                 await asyncio.to_thread(self._on_task_updated, msg)
+            return
+
+        if mtype == "purge_cache":
+            log.info("Nhận lệnh purge_cache từ server qua WebSocket")
+            if self._on_purge_cache:
+                await asyncio.to_thread(self._on_purge_cache, msg.get("purged_at"))
             return
 
         if mtype == "revoked":

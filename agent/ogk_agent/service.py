@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import getpass
 import http.server
 import json
 import logging
@@ -27,6 +28,7 @@ from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
 from ogk_agent.enforcer.app_control import AppController
 from ogk_agent.enforcer.policy import PolicyEnforcer
 from ogk_agent.enforcer.quota import QuotaEnforcer
+from ogk_agent.security.acl import restrict_directory_acl
 from ogk_agent.security.dpapi import CredentialStore
 from ogk_agent.storage.sqlite_cache import SQLiteCache
 from ogk_agent.sync.client import ServerClient
@@ -215,6 +217,7 @@ class AgentRuntime:
             self.policy,
             tick_sec=config.quota_tick_sec,
             idle_threshold_sec=config.idle_threshold_sec,
+            lock_grace_sec=config.quota_lock_grace_sec,
             enforce_os_lock=config.enforce_os_lock,
             on_event=self._emit_event,
             on_notify=self.push_notification,
@@ -237,6 +240,7 @@ class AgentRuntime:
             port=config.dns_port,
             upstream_dns=config.upstream_dns,
             configure_system_dns=config.configure_system_dns,
+            lock_system_dns=config.lock_system_dns,
             on_domain_allowed=self._on_domain_allowed,
             on_domain_blocked=self._on_domain_blocked,
         )
@@ -252,6 +256,8 @@ class AgentRuntime:
             on_policy_fetched=self._apply_fetched_policy,
             on_command=self.handle_command,
             on_revoked=self.handle_revoked,
+            on_purge_cache=self.handle_purge_cache,
+            on_beat=self._on_heartbeat_tick,
             interval_sec=config.heartbeat_interval_sec,
         )
         self.websocket = WebSocketWorker(
@@ -263,6 +269,7 @@ class AgentRuntime:
             on_revoked=self.handle_revoked,
             on_sync_requested=self.heartbeat.trigger_now,
             on_task_updated=self._on_task_updated,
+            on_purge_cache=self.handle_purge_cache,
         )
 
         # 8. Local IPC cho Tray UI
@@ -273,13 +280,14 @@ class AgentRuntime:
     def _emit_event(self, event_type: str, subject: str, duration_sec: int = 0) -> None:
         self.event_queue.enqueue(event_type, subject, duration_sec=duration_sec)
 
-    def push_notification(self, title: str, body: str) -> None:
+    def push_notification(self, title: str, body: str, *, kind: str = "info") -> None:
         with self._notif_lock:
             self._notifications.append(
                 {
                     "ts": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
                     "title": title,
                     "body": body,
+                    "kind": kind,
                 }
             )
 
@@ -289,9 +297,20 @@ class AgentRuntime:
             self._notifications.clear()
             return items
 
+    def _sync_pause_enforcers(self) -> None:
+        paused = self.policy.is_paused
+        self.dns_proxy.set_paused(paused)
+        self.app_control.set_paused(paused)
+
+    def _on_heartbeat_tick(self) -> None:
+        self._sync_pause_enforcers()
+        if self.config.lock_system_dns:
+            self.dns_proxy.verify_system_dns()
+
     def _on_policy_updated(self, data: dict[str, Any], version: int) -> None:
         self.blocklist.update_policy(data)
         self.app_control.update_policy(data)
+        self._sync_pause_enforcers()
         log.info("Đã phân phối chính sách version=%d xuống DNS Proxy & App Control.", version)
 
     def _apply_fetched_policy(self, resp: dict[str, Any]) -> bool:
@@ -304,20 +323,57 @@ class AgentRuntime:
         self.event_queue.enqueue("domain_query", domain, duration_sec=0)
         self.quota.record_category_activity(category)
 
+    def _describe_domain_block(self, reason: str) -> tuple[str, str]:
+        if reason == "doh_bypass":
+            return "Điểm cuối DNS-over-HTTPS bị chặn để tránh vượt bộ lọc", "Hệ thống an toàn mạng OpenPact"
+        if reason == "blocked_domain":
+            return "Tên miền nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
+        if reason.startswith("category:"):
+            return f"Thuộc nhóm nội dung đang chặn ({reason.split(':', 1)[1]})", f"Phụ huynh & Chính sách nhóm {self.policy.age_label}"
+        if reason.startswith("budget_exceeded:"):
+            return f"Đã hết thời gian cho phép hôm nay ({reason.split(':', 1)[1]})", "Phụ huynh đặt ra quy tắc này"
+        return reason, "Phụ huynh / OpenPact"
+
+    @staticmethod
+    def _describe_app_block(reason: str) -> tuple[str, str]:
+        if reason == "blocked_app_sha256":
+            return "Ứng dụng nằm trong danh sách chặn (khớp chữ ký tệp SHA-256)", "Phụ huynh đặt ra quy tắc này"
+        if reason == "blocked_app_name":
+            return "Ứng dụng nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
+        if reason == "not_in_allowlist":
+            return "Chưa nằm trong danh sách ứng dụng được phép", "Phụ huynh đặt ra quy tắc này"
+        return reason, "Phụ huynh"
+
     def _on_domain_blocked(self, domain: str, decision: DomainDecision) -> None:
         self.event_queue.enqueue("blocked_domain", domain, duration_sec=0)
-        self.cache.record_block("domain", domain, decision.reason)
+        reason_txt, owner_txt = self._describe_domain_block(decision.reason)
+        self.cache.record_block("domain", domain, f"{reason_txt} · {owner_txt}")
         if decision.reason != "doh_bypass":
             self.push_notification(
                 "Trang web đã bị chặn",
-                f"Tên miền {domain} bị chặn theo quy tắc ({decision.reason}). Con có thể báo chặn nhầm trong màn hình minh bạch.",
+                f"{domain} bị chặn ({reason_txt}). Người đặt luật: {owner_txt}. Em có thể báo chặn nhầm trong Màn hình minh bạch.",
+                kind="block_alert",
             )
 
     def _on_app_blocked(self, name: str, reason: str) -> None:
-        self.cache.record_block("app", name, reason)
+        reason_txt, owner_txt = self._describe_app_block(reason)
+        self.cache.record_block("app", name, f"{reason_txt} · {owner_txt}")
         self.push_notification(
-            "Ứng dụng đã bị chặn",
-            f"Ứng dụng {name} không nằm trong danh sách được phép sử dụng ({reason}).",
+            f"Đã đóng ứng dụng: {name}",
+            f"Lý do: {reason_txt}. Người đặt luật: {owner_txt}.",
+            kind="block_alert",
+        )
+
+    def handle_purge_cache(self, purged_at: str | None = None) -> None:
+        """Xóa toàn bộ bộ đệm hoạt động cục bộ khi phụ huynh bấm 'Xóa toàn bộ dữ liệu của con tôi' (F3)."""
+        if purged_at:
+            self.cache.set_meta("last_purged_at", str(purged_at))
+        counts = self.cache.purge_child_activity()
+        self.quota.reload_from_cache()
+        log.info("Đã xóa bộ đệm hoạt động cục bộ trên Agent: %s", counts)
+        self.push_notification(
+            "Đã xóa lịch sử hoạt động",
+            "Phụ huynh đã xóa toàn bộ lịch sử hoạt động cũ trên máy chủ và thiết bị này.",
         )
 
     def _heartbeat_status(self) -> dict[str, Any]:
@@ -448,6 +504,8 @@ class AgentRuntime:
             "age_group": self.policy.age_group,
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
+            "paused": self.policy.is_paused,
+            "paused_until": self.policy.paused_until_iso,
             "server_url": creds.server_url if creds else self.config.server_url,
             "online": self.heartbeat.online or self.websocket.connected,
             "ws_connected": self.websocket.connected,
@@ -463,6 +521,8 @@ class AgentRuntime:
             "age_group": self.policy.age_group,
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
+            "paused": self.policy.is_paused,
+            "paused_until": self.policy.paused_until_iso,
             "data": self.policy.data,
             "recent_blocks": self.cache.list_recent_blocks(limit=30),
         }
@@ -470,11 +530,14 @@ class AgentRuntime:
     # ---------- Vòng đời Start / Stop ----------
 
     def start(self, *, start_ws: bool = True, start_ipc: bool = True) -> None:
+        if self.config.enforce_restricted_acl:
+            restrict_directory_acl(self.config.data_dir)
         creds = self.client.credentials
         if creds is None:
             log.warning("Agent chưa ghép đôi! Hãy chạy lệnh `enroll` trước để kết nối với server.")
         else:
             self.policy.load_cached(creds.device_key)
+        self._sync_pause_enforcers()
 
         self.cache.prune_processed_commands(keep_days=7)
 
@@ -489,6 +552,11 @@ class AgentRuntime:
         if start_ipc:
             self.ipc.start()
 
+        self.push_notification(
+            "OpenPact đang hoạt động",
+            "OpenPact vừa khởi động để đồng hành và bảo vệ em trên máy tính.",
+            kind="startup",
+        )
         log.info("OGK Agent v%s đã khởi động xong.", __version__)
 
     def stop(self) -> None:
@@ -593,14 +661,26 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC (mặc định 47831)")
     p_run.add_argument("--no-dns", action="store_true", help="Tắt DNS proxy cục bộ")
     p_run.add_argument("--system-dns", action="store_true", help="Tự trỏ DNS Windows sang 127.0.0.1 (cần quyền Admin)")
+    p_run.add_argument("--lock-dns", action="store_true", help="Chống đổi DNS thủ công & chặn DNS ngoài port 53 (cần Admin)")
+    p_run.add_argument("--lock-acl", action="store_true", help="Áp dụng ACL chỉ SYSTEM/Administrators được ghi thư mục Agent")
     p_run.add_argument("--enforce-lock", action="store_true", help="Gọi LockWorkStation() thật khi khóa máy")
     p_run.add_argument("--tray", action="store_true", help="Tự mở kèm giao diện System Tray / Minh bạch cho trẻ")
+    p_run.add_argument("--require-tray", action="store_true", help="Tự dừng Agent nếu không hiển thị được biểu tượng khay (F5)")
 
     p_tray = sub.add_parser("tray", help="Mở biểu tượng khay hệ thống (System Tray) cho trẻ")
     p_tray.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC kết nối với Agent")
+    p_tray.add_argument("--strict-tray", action="store_true", help="Thoát mã lỗi nếu không hiển thị được icon khay")
 
     p_trans = sub.add_parser("transparency", help="Mở trực tiếp cửa sổ minh bạch cho trẻ")
     p_trans.add_argument("--ipc-port", type=int, default=None, help="Cổng Local IPC kết nối với Agent")
+
+    sub.add_parser("protect-dir", help="Áp dụng ACL chỉ SYSTEM và Administrators cho thư mục dữ liệu Agent (cần Admin)")
+
+    p_uninst = sub.add_parser("uninstall", help="Gỡ cài đặt hợp pháp (xác thực mật khẩu phụ huynh & ghi nhật ký F4)")
+    p_uninst.add_argument("--server", default=None, help="Ghi đè URL server")
+    p_uninst.add_argument("--email", default=None, help="Email tài khoản phụ huynh")
+    p_uninst.add_argument("--password", default=None, help="Mật khẩu phụ huynh (khuyên bỏ trống để nhập ẩn)")
+    p_uninst.add_argument("--machine-scope", action="store_true", help="Đọc credential DPAPI cấp máy (Windows Service)")
 
     p_dns = sub.add_parser("test-dns", help="Gửi truy vấn kiểm thử trực tiếp tới DNS Proxy cục bộ")
     p_dns.add_argument("domains", nargs="+", help="Danh sách tên miền cần kiểm thử (VD: facebook.com dns.google)")
@@ -640,6 +720,8 @@ def main(argv: list[str] | None = None) -> int:
         client = ServerClient(cfg, store)
         try:
             creds = client.enroll_claim(ns.code, device_name=ns.name, server_url=ns.server)
+            if ns.machine_scope:
+                restrict_directory_acl(cfg.data_dir)
             if client.last_enrolled_age_group:
                 cache = SQLiteCache(cfg.db_path)
                 try:
@@ -661,6 +743,46 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             client.close()
 
+    if ns.cmd == "protect-dir":
+        ok = restrict_directory_acl(cfg.data_dir)
+        print(f"{'Đã' if ok else 'Không thể'} áp dụng ACL chỉ SYSTEM/Administrators cho {cfg.data_dir}")
+        return 0 if ok else 1
+
+    if ns.cmd == "uninstall":
+        import httpx
+
+        store = CredentialStore(cfg.credentials_path, machine_scope=bool(ns.machine_scope))
+        client = ServerClient(cfg, store)
+        if not client.is_enrolled:
+            print("Thiết bị này chưa ghép đôi; không cần xác thực từ server.")
+            return 0
+        email = (ns.email or input("Email phụ huynh: ")).strip()
+        password = ns.password or getpass.getpass("Mật khẩu phụ huynh: ")
+        try:
+            client.uninstall_device(email, password)
+        except httpx.HTTPStatusError as exc:
+            try:
+                detail = exc.response.json().get("detail", exc.response.text)
+            except Exception:
+                detail = exc.response.text
+            print(f"Gỡ cài đặt bị từ chối (HTTP {exc.response.status_code}): {detail}")
+            return 1
+        except httpx.RequestError as exc:
+            print(f"Không kết nối được tới server để xác thực mật khẩu phụ huynh: {exc}")
+            return 1
+        finally:
+            client.close()
+
+        store.clear()
+        cache = SQLiteCache(cfg.db_path)
+        try:
+            cache.clear_policy()
+            cache.purge_child_activity()
+        finally:
+            cache.close()
+        print("Đã xác thực phụ huynh, thu hồi thiết bị và xóa dữ liệu Agent hợp lệ (F4).")
+        return 0
+
     if ns.cmd == "run":
         if ns.dns_port is not None:
             cfg.dns_port = ns.dns_port
@@ -670,6 +792,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.enable_dns_proxy = False
         if ns.system_dns:
             cfg.configure_system_dns = True
+        if ns.lock_dns:
+            cfg.lock_system_dns = True
+        if ns.lock_acl:
+            cfg.enforce_restricted_acl = True
         if ns.enforce_lock:
             cfg.enforce_os_lock = True
 
@@ -686,11 +812,19 @@ def main(argv: list[str] | None = None) -> int:
         if ns.tray:
             import subprocess
 
-            tray_proc = subprocess.Popen(
-                [sys.executable, "-m", "ogk_agent.service", "tray", "--ipc-port", str(runtime.ipc.port)]
-            )
+            tray_cmd = [sys.executable, "-m", "ogk_agent.service", "tray", "--ipc-port", str(runtime.ipc.port)]
+            if ns.require_tray:
+                tray_cmd.append("--strict-tray")
+            tray_proc = subprocess.Popen(tray_cmd)
         try:
-            runtime.wait_forever()
+            while not runtime._stop_event.is_set():
+                if tray_proc is not None:
+                    rc = tray_proc.poll()
+                    if rc is not None and (ns.require_tray or rc != 0):
+                        log.error("Không duy trì được biểu tượng khay hệ thống (exit=%s) -> dừng Agent theo F5.", rc)
+                        runtime._stop_event.set()
+                        break
+                runtime._stop_event.wait(timeout=1.0)
         finally:
             if tray_proc is not None and tray_proc.poll() is None:
                 tray_proc.terminate()
@@ -701,7 +835,7 @@ def main(argv: list[str] | None = None) -> int:
         from ogk_agent.tray_ui.tray import run_tray
 
         port = ns.ipc_port or cfg.ipc_port
-        run_tray(ipc_url=f"http://{cfg.ipc_host}:{port}")
+        run_tray(ipc_url=f"http://{cfg.ipc_host}:{port}", strict_tray=bool(ns.strict_tray))
         return 0
 
     if ns.cmd == "transparency":

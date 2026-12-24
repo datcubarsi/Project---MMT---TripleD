@@ -47,9 +47,10 @@ def _make_shield_icon(color: str) -> Image.Image:
 class TrayApp:
     """Quản lý biểu tượng System Tray kết nối tới `service.py` qua Local IPC."""
 
-    def __init__(self, ipc_url: str = "http://127.0.0.1:47831", *, poll_interval_sec: float = 5.0) -> None:
+    def __init__(self, ipc_url: str = "http://127.0.0.1:47831", *, poll_interval_sec: float = 5.0, strict_tray: bool = False) -> None:
         self.ipc_url = ipc_url.rstrip("/")
         self.poll_interval_sec = poll_interval_sec
+        self.strict_tray = strict_tray
         self._stop = threading.Event()
         self._icon: Any = None
         self._status_text = "OpenPact — Đang kết nối..."
@@ -126,6 +127,9 @@ class TrayApp:
         try:
             import pystray  # type: ignore[import-not-found]
         except ImportError:
+            if self.strict_tray:
+                log.error("Không có `pystray` để hiển thị biểu tượng khay hệ thống -> dừng theo quy tắc không chạy ẩn (F5).")
+                raise SystemExit(1)
             log.warning("Chưa cài `pystray` -> mở trực tiếp cửa sổ minh bạch Tkinter.")
             open_transparency_window(ipc_url=self.ipc_url)
             return
@@ -145,6 +149,10 @@ class TrayApp:
         poller.start()
         try:
             self._icon.run()
+        except Exception as exc:
+            log.error("Biểu tượng khay hệ thống gặp lỗi khi hiển thị (%s) -> dừng (F5).", exc)
+            if self.strict_tray:
+                raise SystemExit(1) from exc
         finally:
             self._stop.set()
             poller.join(timeout=2.0)
@@ -155,5 +163,5 @@ class TrayApp:
             self._icon.stop()
 
 
-def run_tray(ipc_url: str = "http://127.0.0.1:47831") -> None:
-    TrayApp(ipc_url=ipc_url).run()
+def run_tray(ipc_url: str = "http://127.0.0.1:47831", *, strict_tray: bool = False) -> None:
+    TrayApp(ipc_url=ipc_url, strict_tray=strict_tray).run()

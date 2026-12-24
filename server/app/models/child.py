@@ -21,4 +21,6 @@ class Child(Base):
     parent_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     display_name: Mapped[str] = mapped_column(EncryptedString)
     age_group: Mapped[str] = mapped_column(String(16), nullable=False, default=DEFAULT_AGE_GROUP, server_default=DEFAULT_AGE_GROUP)
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    data_purged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
