@@ -36,6 +36,8 @@ from app.services.policy_service import (
     defaults_for_age_group,
     effective_data,
     get_or_create_policy,
+    policy_field_label,
+    verify_and_audit_policy,
 )
 from app.services.ws_manager import manager, request_heartbeat_sync
 
@@ -250,9 +252,22 @@ def _policy_to_view(raw_data: dict[str, Any]) -> PolicyView:
     )
 
 
-def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
+def _build_child_vm(
+    db: Session,
+    child: Child,
+    *,
+    ip: str = "web-dashboard",
+    actor_id: str | None = None,
+    source: str = "web.dashboard",
+) -> dict[str, Any]:
     pol = get_or_create_policy(db, child.id)
-    pol_vm = _policy_to_view(pol.data)
+    pol_check = verify_and_audit_policy(db, pol, ip=ip, actor_id=actor_id, source=source)
+    pol_vm = _policy_to_view(pol_check.valid_data)
+    tamper_alert = pol_check.to_alert_dict()
+    if tamper_alert is not None:
+        tamper_alert["field_labels"] = [policy_field_label(f) for f in pol_check.changed_fields]
+        tamper_alert["child_id"] = child.id
+        tamper_alert["child_name"] = child.display_name
 
     devices_db = db.scalars(
         select(Device).where(Device.child_id == child.id).order_by(Device.enrolled_at)
@@ -403,7 +418,9 @@ def _build_child_vm(db: Session, child: Child) -> dict[str, Any]:
         "base_limit_str": _fmt_min(base_limit_min),
         "daily_limit_min": daily_limit_min,
         "daily_limit_str": _fmt_min(daily_limit_min),
-        "policy_version": pol.version,
+        "policy_version": pol_check.valid_version,
+        "policy_tampered": pol_check.tampered,
+        "policy_tamper_alert": tamper_alert,
         "policy": pol_vm,
         "devices": devices_vm,
         "requests": reqs_vm,
@@ -661,6 +678,23 @@ def _format_audit_entry(
         badge_class = "tinted-amber"
         detail = _summarize_policy_diff(old, new)
 
+    elif action == "policy.tamper_detected":
+        action_label = "Cảnh báo sửa policy trái phép"
+        badge_class = "tinted-rose"
+        labels = new.get("changed_field_labels") or [
+            policy_field_label(str(f)) for f in (new.get("changed_fields") or [])
+        ]
+        labels_txt = ", ".join(labels) if labels else "chữ ký HMAC"
+        v_valid = old.get("version")
+        v_bad = new.get("version")
+        ver_note = f" (v{v_valid} → v{v_bad})" if (v_valid is not None and v_bad is not None and v_valid != v_bad) else ""
+        tampered_data = new.get("tampered_data") if isinstance(new.get("tampered_data"), dict) else {}
+        diff_summary = _summarize_policy_diff(old, tampered_data) if tampered_data else ""
+        detail = f"Phát hiện chữ ký HMAC không hợp lệ tại: {labels_txt}{ver_note}."
+        if diff_summary and diff_summary != "Đã lưu thay đổi quy tắc sử dụng":
+            detail += f" Nội dung bị sửa: {diff_summary}."
+        detail += " Hệ thống đã từ chối áp dụng và giữ nguyên chính sách hợp lệ gần nhất."
+
     elif action == "report.export":
         action_label = "Xuất báo cáo"
         badge_class = "tinted-slate"
@@ -751,6 +785,8 @@ def _format_audit_entry(
                 actor_label = f"{actor_user.full_name} (xem góc con)"
         elif actor_user is not None:
             actor_label = actor_user.full_name or "Phụ huynh"
+        elif action == "policy.tamper_detected":
+            actor_label = "Không xác định (sửa DB trái phép)"
         else:
             actor_label = "Hệ thống"
 
@@ -762,7 +798,10 @@ def _format_audit_entry(
         else:
             ip_label = "Không rõ"
     else:
-        actor_label = "Em" if action in ("request.create", "task.complete") else "Bố/Mẹ"
+        if action == "policy.tamper_detected":
+            actor_label = "Hệ thống phát hiện"
+        else:
+            actor_label = "Em" if action in ("request.create", "task.complete") else "Bố/Mẹ"
         ip_label = ""
 
     return {
@@ -842,14 +881,24 @@ def _user_vm(user: User) -> dict[str, Any]:
 
 
 def _parent_base_context(
-    db: Session, sess: AuthSession, active_tab: str, child_id: str | None, fallback_first: bool
+    db: Session,
+    sess: AuthSession,
+    active_tab: str,
+    child_id: str | None,
+    fallback_first: bool,
+    *,
+    request: Request | None = None,
 ) -> tuple[dict[str, Any], Child | None]:
     user = sess.user
+    req_ip = client_ip(request) if request is not None else "web-parent"
     children_db = db.scalars(
         select(Child).where(Child.parent_id == user.id).order_by(Child.created_at)
     ).all()
-    children_vm = [_build_child_vm(db, c) for c in children_db]
-    db.commit()  # lưu policy mặc định nếu vừa khởi tạo
+    children_vm = [
+        _build_child_vm(db, c, ip=req_ip, actor_id=user.id, source=f"web.parent.{active_tab}")
+        for c in children_db
+    ]
+    db.commit()  # lưu policy mặc định hoặc audit tamper nếu vừa phát hiện
 
     pending_requests = [
         r for c in children_vm for r in c["requests"] if r["status"] == "pending"
@@ -864,6 +913,17 @@ def _parent_base_context(
     if selected_vm is None and fallback_first and children_vm:
         selected_vm, selected_db = children_vm[0], children_db[0]
 
+    policy_tamper_alerts = [
+        c["policy_tamper_alert"]
+        for c in children_vm
+        if c.get("policy_tampered") and c.get("policy_tamper_alert")
+    ]
+    active_tamper_alert = (
+        selected_vm["policy_tamper_alert"]
+        if (selected_vm is not None and selected_vm.get("policy_tampered"))
+        else (policy_tamper_alerts[0] if policy_tamper_alerts else None)
+    )
+
     ctx = {
         "user": _user_vm(user),
         "csrf_token": sess.csrf_token,
@@ -877,19 +937,30 @@ def _parent_base_context(
         "pending_requests": pending_requests,
         "total_pending_requests": len(pending_requests),
         "child_unread_count": 0,
+        "policy_tamper_alerts": policy_tamper_alerts,
+        "active_tamper_alert": active_tamper_alert,
     }
     return ctx, selected_db
 
 
 def _child_base_context(
-    db: Session, sess: AuthSession, active_tab: str, child_id: str | None
+    db: Session,
+    sess: AuthSession,
+    active_tab: str,
+    child_id: str | None,
+    *,
+    request: Request | None = None,
 ) -> tuple[dict[str, Any], Child | None]:
     user = sess.user
+    req_ip = client_ip(request) if request is not None else "web-child"
     if user.role == Role.parent.value:
         children_db = db.scalars(
             select(Child).where(Child.parent_id == user.id).order_by(Child.created_at)
         ).all()
-        children_vm = [_build_child_vm(db, c) for c in children_db]
+        children_vm = [
+            _build_child_vm(db, c, ip=req_ip, actor_id=user.id, source=f"web.child.{active_tab}")
+            for c in children_db
+        ]
         db.commit()
         target_vm, target_db = None, None
         if child_id:
@@ -902,13 +973,24 @@ def _child_base_context(
         family = {"parent_name": user.full_name, "email": user.email, "children": children_vm}
     else:
         target_db = db.get(Child, user.child_id) if user.child_id else None
-        target_vm = _build_child_vm(db, target_db) if target_db else None
+        target_vm = (
+            _build_child_vm(db, target_db, ip=req_ip, actor_id=user.id, source=f"web.child.{active_tab}")
+            if target_db
+            else None
+        )
         db.commit()
         family = {
             "parent_name": user.full_name,
             "email": user.email,
             "children": [target_vm] if target_vm else [],
         }
+
+    active_tamper_alert = (
+        target_vm["policy_tamper_alert"]
+        if (target_vm is not None and target_vm.get("policy_tampered"))
+        else None
+    )
+    policy_tamper_alerts = [active_tamper_alert] if active_tamper_alert else []
 
     ctx = {
         "user": _user_vm(user),
@@ -918,6 +1000,8 @@ def _child_base_context(
         "current_child": target_vm,
         "total_pending_requests": 0,
         "child_unread_count": int(target_vm["unread_tasks_count"]) if target_vm else 0,
+        "policy_tamper_alerts": policy_tamper_alerts,
+        "active_tamper_alert": active_tamper_alert,
     }
     return ctx, target_db
 
@@ -963,7 +1047,7 @@ def parent_overview(request: Request, child_id: str | None = None, db: Session =
             )
             if dev_ids and request_heartbeat_sync(dev_ids, timeout_sec=1.0) > 0:
                 db.expire_all()
-    ctx, _ = _parent_base_context(db, sess, "overview", child_id, fallback_first=False)
+    ctx, _ = _parent_base_context(db, sess, "overview", child_id, fallback_first=False, request=request)
     return _render(request, "parent/overview.html", ctx)
 
 
@@ -972,7 +1056,7 @@ def parent_rules(request: Request, child_id: str | None = None, db: Session = De
     sess = _get_session_optional(request, db)
     if sess is None or sess.user.role != Role.parent.value:
         return RedirectResponse("/login", status_code=303)
-    ctx, _ = _parent_base_context(db, sess, "rules", child_id, fallback_first=True)
+    ctx, _ = _parent_base_context(db, sess, "rules", child_id, fallback_first=True, request=request)
     return _render(request, "parent/rules.html", ctx)
 
 
@@ -981,7 +1065,7 @@ def parent_reports(request: Request, child_id: str | None = None, db: Session = 
     sess = _get_session_optional(request, db)
     if sess is None or sess.user.role != Role.parent.value:
         return RedirectResponse("/login", status_code=303)
-    ctx, selected_db = _parent_base_context(db, sess, "reports", child_id, fallback_first=True)
+    ctx, selected_db = _parent_base_context(db, sess, "reports", child_id, fallback_first=True, request=request)
     ctx["report"] = _build_report_vm(db, selected_db) if selected_db else None
     ctx["audit_items"] = _build_audit_vm(db, selected_db.id, is_parent=True) if selected_db else []
     return _render(request, "parent/reports.html", ctx)
@@ -992,7 +1076,7 @@ def parent_pact(request: Request, child_id: str | None = None, db: Session = Dep
     sess = _get_session_optional(request, db)
     if sess is None or sess.user.role != Role.parent.value:
         return RedirectResponse("/login", status_code=303)
-    ctx, selected_db = _parent_base_context(db, sess, "pact", child_id, fallback_first=True)
+    ctx, selected_db = _parent_base_context(db, sess, "pact", child_id, fallback_first=True, request=request)
     viewer_accounts = []
     if selected_db is not None:
         viewers = db.scalars(
@@ -1011,7 +1095,7 @@ def child_focus(request: Request, child_id: str | None = None, db: Session = Dep
     sess = _get_session_optional(request, db)
     if sess is None:
         return RedirectResponse("/login", status_code=303)
-    ctx, target_db = _child_base_context(db, sess, "focus", child_id)
+    ctx, target_db = _child_base_context(db, sess, "focus", child_id, request=request)
     ctx["report"] = _build_report_vm(db, target_db) if target_db else None
     return _render(request, "child/focus.html", ctx)
 
@@ -1021,7 +1105,7 @@ def child_requests_page(request: Request, child_id: str | None = None, db: Sessi
     sess = _get_session_optional(request, db)
     if sess is None:
         return RedirectResponse("/login", status_code=303)
-    ctx, _ = _child_base_context(db, sess, "requests", child_id)
+    ctx, _ = _child_base_context(db, sess, "requests", child_id, request=request)
     return _render(request, "child/requests.html", ctx)
 
 
@@ -1030,7 +1114,7 @@ _DAY_NAMES = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", 
 
 def _format_schedule_row(row: str) -> str:
     if len(row) != 48:
-        return "07:00–21:00"
+        return "Không xác định"
     ranges: list[str] = []
     start: int | None = None
     for i, ch in enumerate(row):
@@ -1049,7 +1133,7 @@ def child_transparency(request: Request, child_id: str | None = None, db: Sessio
     sess = _get_session_optional(request, db)
     if sess is None:
         return RedirectResponse("/login", status_code=303)
-    ctx, target_db = _child_base_context(db, sess, "transparency", child_id)
+    ctx, target_db = _child_base_context(db, sess, "transparency", child_id, request=request)
     ctx["nt6_domains"] = list(always_allowed_domains())
     ctx["audit_items"] = _build_audit_vm(db, target_db.id, is_parent=False) if target_db else []
 
@@ -1059,21 +1143,25 @@ def child_transparency(request: Request, child_id: str | None = None, db: Sessio
 
     if target_db is not None:
         pol = get_or_create_policy(db, target_db.id)
-        eff = effective_data(pol.data)
+        check = verify_and_audit_policy(
+            db, pol, ip=client_ip(request), actor_id=sess.user.id, source="web.child.transparency"
+        )
+        db.commit()
+        eff = effective_data(check.valid_data)
         sched = eff.get("schedule") or ["1" * 48] * 7
         for idx, day_name in enumerate(_DAY_NAMES):
             row_str = sched[idx] if idx < len(sched) else ""
             schedule_rows.append({"day": day_name, "hours": _format_schedule_row(row_str)})
 
         blocked_cats = [CATEGORY_LABELS.get(c, c) for c in (eff.get("blocked_categories") or [])]
-        blocked_doms = list(pol.data.get("blocked_domains") or [])
-        allowed_doms = list(pol.data.get("allowed_domains") or [])
+        blocked_doms = list(eff.get("blocked_domains") or [])
+        allowed_doms = list(eff.get("allowed_domains") or [])
         app_mode = str(eff.get("app_mode", "blocklist"))
         app_names = [str(a.get("name", "")) for a in (eff.get("apps") or []) if a.get("name")]
         offline = eff.get("offline") or {}
 
         rules_summary = {
-            "version": pol.version,
+            "version": check.valid_version,
             "weekday_str": _fmt_min(int(eff.get("quota_weekday_min", 90))),
             "weekend_str": _fmt_min(int(eff.get("quota_weekend_min", 180))),
             "blocked_categories": blocked_cats,
@@ -1114,7 +1202,7 @@ def child_journal(request: Request, child_id: str | None = None, db: Session = D
     sess = _get_session_optional(request, db)
     if sess is None:
         return RedirectResponse("/login", status_code=303)
-    ctx, target_db = _child_base_context(db, sess, "journal", child_id)
+    ctx, target_db = _child_base_context(db, sess, "journal", child_id, request=request)
     if target_db and ctx["current_child"]:
         rep = _build_report_vm(db, target_db)
         palette = ["bg-emerald-500", "bg-indigo-500", "bg-amber-400", "bg-rose-400"]

@@ -190,6 +190,7 @@ class AgentRuntime:
         self._notifications: collections.deque[dict[str, Any]] = collections.deque(maxlen=50)
         self._tasks_lock = threading.Lock()
         self._tasks_cache: list[dict[str, Any]] = []
+        self._last_tamper_notif_key: str = ""
         self._stop_event = threading.Event()
         self.revoked: bool = False
 
@@ -279,6 +280,8 @@ class AgentRuntime:
             on_purge_cache=self.handle_purge_cache,
             on_beat=self._on_heartbeat_tick,
             on_server_time=self.policy.sync_server_time,
+            on_policy_tamper=self._on_policy_tamper,
+            on_policy_valid=self._on_policy_valid,
             interval_sec=config.heartbeat_interval_sec,
         )
         self.websocket = WebSocketWorker(
@@ -339,6 +342,40 @@ class AgentRuntime:
         if creds is None:
             return False
         return self.policy.apply_remote_policy(resp, creds.device_key)
+
+    def _on_policy_tamper(self, alert: dict[str, Any]) -> None:
+        normalized = {
+            "tampered": True,
+            "reason": alert.get("reason") or "invalid_signature",
+            "message": str(
+                alert.get("message")
+                or "Chữ ký HMAC của policy KHÔNG HỢP LỆ! Có người đã chỉnh sửa policy trái phép."
+            ),
+            "changed_fields": list(alert.get("changed_fields") or []),
+            "valid_version": alert.get("valid_version", self.policy.version),
+            "tampered_version": alert.get("tampered_version"),
+            "detected_at": alert.get("detected_at"),
+        }
+        self.policy.record_tamper_alert(normalized)
+        key = f"{normalized['detected_at']}|{normalized['tampered_version']}|{','.join(str(x) for x in normalized['changed_fields'])}"
+        if key != self._last_tamper_notif_key:
+            self._last_tamper_notif_key = key
+            log.error(
+                "CẢNH BÁO BẢO MẬT: Chữ ký policy KHÔNG HỢP LỆ! Các mục bị sửa: %s (giữ nguyên policy v%s).",
+                normalized["changed_fields"],
+                normalized["valid_version"],
+            )
+            self.push_notification(
+                "Cảnh báo: Chữ ký policy không hợp lệ!",
+                normalized["message"],
+                kind="policy_tamper",
+                alert=normalized,
+            )
+
+    def _on_policy_valid(self) -> None:
+        if self.policy.tamper_alert is not None:
+            self.policy.clear_tamper_alert()
+            self._last_tamper_notif_key = ""
 
     def _on_domain_allowed(self, domain: str, category: str) -> None:
         self.event_queue.enqueue("domain_query", domain, duration_sec=0)
@@ -536,6 +573,7 @@ class AgentRuntime:
         self.push_notification("Thiết bị đã được gỡ", "Phụ huynh đã gỡ liên kết thiết bị này khỏi OpenPact.")
         self.cred_store.clear()
         self.cache.clear_policy()
+        self.cache.purge_child_activity()
         self.policy.set_age_group(None, reset_defaults=True)
         self._stop_event.set()
 
@@ -544,6 +582,7 @@ class AgentRuntime:
     def get_status_snapshot(self) -> dict[str, Any]:
         creds = self.client.credentials
         q = self.quota.get_status()
+        tamper_alert = self.policy.tamper_alert
         return {
             "agent_version": __version__,
             "enrolled": creds is not None,
@@ -560,11 +599,14 @@ class AgentRuntime:
             "online": self.heartbeat.online or self.websocket.connected,
             "ws_connected": self.websocket.connected,
             "policy_version": self.policy.version,
+            "policy_tampered": tamper_alert is not None,
+            "tamper_alert": tamper_alert,
             "pending_events": self.cache.pending_event_count(),
             "quota": q,
         }
 
     def get_transparency_snapshot(self) -> dict[str, Any]:
+        tamper_alert = self.policy.tamper_alert
         return {
             "version": self.policy.version,
             "updated_at": self.policy.updated_at,
@@ -573,6 +615,8 @@ class AgentRuntime:
             "daily_limit_min": self.policy.daily_limit_min,
             "paused": self.policy.is_paused,
             "paused_until": self.policy.paused_until_iso,
+            "policy_tampered": tamper_alert is not None,
+            "tamper_alert": tamper_alert,
             "data": self.policy.data,
             "recent_blocks": self.cache.list_recent_blocks(limit=30),
         }
@@ -586,6 +630,9 @@ class AgentRuntime:
         if creds is None:
             log.warning("Agent chưa ghép đôi! Hãy chạy lệnh `enroll` trước để kết nối với server.")
         else:
+            stale = self.cache.prune_stale_events(creds.device_id, creds.child_id)
+            if stale:
+                log.warning("Đã dọn %d sự kiện cũ từ lần ghép đôi trước (tránh lỗi 403 trên POST /events/batch).", stale)
             self.policy.load_cached(creds.device_key)
         self._sync_pause_enforcers()
 
@@ -788,12 +835,18 @@ def main(argv: list[str] | None = None) -> int:
             creds = client.enroll_claim(ns.code, device_name=ns.name, server_url=ns.server)
             if ns.machine_scope:
                 restrict_directory_acl(cfg.data_dir)
-            if client.last_enrolled_age_group:
-                cache = SQLiteCache(cfg.db_path)
-                try:
+            cache = SQLiteCache(cfg.db_path)
+            try:
+                stale = cache.prune_stale_events(creds.device_id, creds.child_id)
+                cached_pol = cache.load_policy()
+                if cached_pol is not None and cached_pol.child_id != creds.child_id:
+                    cache.clear_policy()
+                if client.last_enrolled_age_group:
                     cache.set_meta("age_group", client.last_enrolled_age_group)
-                finally:
-                    cache.close()
+                if stale:
+                    print(f"Đã dọn {stale} sự kiện cũ từ lần ghép đôi trước.")
+            finally:
+                cache.close()
             print(f"Ghép đôi thành công! device_id={creds.device_id} | child_id={creds.child_id}")
             return 0
         except httpx.HTTPStatusError as exc:

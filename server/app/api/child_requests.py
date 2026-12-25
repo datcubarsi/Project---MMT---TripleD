@@ -19,7 +19,7 @@ from app.security.deps import client_ip, require_csrf, require_role
 from app.security.devices_auth import get_current_device
 from app.security.ownership import child_for_reader, child_for_parent
 from app.services.audit import write_audit
-from app.services.policy_service import apply_policy, get_or_create_policy
+from app.services.policy_service import apply_policy, get_or_create_policy, verify_and_audit_policy
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
@@ -108,10 +108,12 @@ def decide(request_id: str, body: DecisionIn, request: Request, user: User = Dep
                 cmd, pushed = create_and_push(db, device, "add_time", {"minutes": req.minutes or 15}, user.id)
                 effect = {"command_id": cmd.id, "minutes": req.minutes or 15, "pushed": pushed}
         else:  # false_block: gỡ khỏi danh sách chặn và thêm vào danh sách cho phép
-            data = dict(get_or_create_policy(db, child.id).data)
+            pol_cur = get_or_create_policy(db, child.id)
+            check = verify_and_audit_policy(db, pol_cur, ip=client_ip(request), actor_id=user.id, source="api.requests.decide")
+            data = dict(check.valid_data)
             data["blocked_domains"] = [d for d in data["blocked_domains"] if d != req.subject]
             data["allowed_domains"] = sorted(set(data["allowed_domains"]) | {req.subject})
-            old, pol = apply_policy(db, child.id, data, user.id)
+            old, pol = apply_policy(db, child.id, data, user.id, ip=client_ip(request), source="api.requests.decide")
             write_audit(db, action="policy.update", ip=client_ip(request), actor_id=user.id,
                         target=f"child:{child.id}", old=old, new=data)
             effect, pushed_policy_version = {"allowed_domain": req.subject}, pol.version

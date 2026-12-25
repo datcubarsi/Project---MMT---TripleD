@@ -75,6 +75,7 @@ class TransparencyWindow:
         self._last_policy: dict[str, Any] = {}
         self._last_requests: list[dict[str, Any]] = []
         self._last_tasks: list[dict[str, Any]] = []
+        self._last_tamper_popup_key: str = ""
 
         self.root = tk.Tk()
         self.root.title("OpenPact — Góc Minh Bạch Của Em")
@@ -387,6 +388,27 @@ class TransparencyWindow:
         self.page_today.render(status, policy, self._last_tasks)
         self.page_requests.render(self._last_requests, policy.get("recent_blocks") or [], self._last_tasks)
         self.page_rules.render(policy)
+
+        tamper_alert = policy.get("tamper_alert") or status.get("tamper_alert")
+        if (policy.get("policy_tampered") or status.get("policy_tampered")) and isinstance(tamper_alert, dict):
+            fields = ",".join(str(f) for f in (tamper_alert.get("changed_fields") or []))
+            key = f"{tamper_alert.get('detected_at', '')}|{tamper_alert.get('tampered_version', '')}|{fields}"
+            if key != self._last_tamper_popup_key:
+                self._last_tamper_popup_key = key
+                msg = str(
+                    tamper_alert.get("message")
+                    or "Phát hiện có người đã chỉnh sửa policy không hợp lệ (chữ ký HMAC không khớp)!"
+                )
+                self.root.after(
+                    120,
+                    lambda m=msg: messagebox.showwarning(
+                        "OpenPact — Cảnh báo bảo mật",
+                        f"{m}\n\nỨng dụng vẫn giữ nguyên chính sách hợp lệ gần nhất và không hiển thị thay đổi trái phép.",
+                        parent=self.root,
+                    ),
+                )
+        else:
+            self._last_tamper_popup_key = ""
 
     def run(self) -> None:
         self.root.mainloop()

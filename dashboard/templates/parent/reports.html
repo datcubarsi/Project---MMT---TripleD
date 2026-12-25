@@ -154,7 +154,15 @@
               <span class="{{ a.badge_class }} px-2.5 py-1 rounded-full text-[11px] font-bold inline-block">{{ a.action_label }}</span>
             </td>
             <td class="py-3 pr-3 font-semibold text-slate-800 whitespace-nowrap">{{ a.actor_label }}</td>
-            <td class="py-3 pr-3 text-xs text-slate-700">{{ a.detail_text }}</td>
+            <td class="py-3 pr-3 text-xs text-slate-700">
+              <p>{{ a.detail_text }}</p>
+              {% if a.action == 'policy.tamper_detected' and a.new_value and a.new_value.get('diff') %}
+              <details class="mt-1.5">
+                <summary class="cursor-pointer text-[11px] font-bold text-rose-700 hover:underline">Xem chi tiết dữ liệu bị chỉnh sửa trái phép</summary>
+                <pre class="mt-1.5 p-2.5 rounded-xl bg-rose-50 border border-rose-200/80 text-[10px] font-mono text-rose-950 overflow-x-auto max-w-xl">{{ a.new_value.get('diff') | tojson(indent=2) }}</pre>
+              </details>
+              {% endif %}
+            </td>
             <td class="py-3 text-[11px] text-slate-500 whitespace-nowrap">{{ a.ip_label }}</td>
           </tr>
           {% endfor %}

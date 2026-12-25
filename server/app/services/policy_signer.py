@@ -93,3 +93,39 @@ def verify_policy(device_id: str, child_id: str, version: int, data: dict, signa
         signature,
     )
 
+
+def derive_db_policy_key() -> bytes:
+    """Khóa HMAC riêng phía server để ký bản ghi Policy lưu trong DB."""
+    secret = getattr(settings, "policy_signing_secret", "") or getattr(settings, "master_key", "")
+    return hmac.new(secret.encode("utf-8"), b"policy-db-signing-v1", hashlib.sha256).digest()
+
+
+def sign_db_policy(child_id: str, version: int, data: dict[str, Any]) -> str:
+    """Tạo chữ ký HMAC-SHA256 cho bản ghi policy trong cơ sở dữ liệu."""
+    key_bytes = derive_db_policy_key()
+    policy_bytes = canonical(child_id, version, data)
+    return hmac.new(key_bytes, policy_bytes, hashlib.sha256).hexdigest()
+
+
+def verify_db_policy(
+    child_id: str,
+    version: int,
+    data: dict[str, Any],
+    signature: str | None,
+) -> bool:
+    """Xác thực chữ ký HMAC-SHA256 của bản ghi policy đọc từ cơ sở dữ liệu."""
+    if not isinstance(signature, str) or not signature or not isinstance(data, dict):
+        return False
+    try:
+        expected = sign_db_policy(child_id, version, data)
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(expected, signature.strip().lower())
+
+
+def policy_tamper_hash(version: Any, data: Any, signature: str | None) -> str:
+    """Tạo mã băm định danh một trạng thái chỉnh sửa không hợp lệ (để audit mọi lần sửa khác nhau)."""
+    body = {"version": version, "data": data, "signature": signature}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+

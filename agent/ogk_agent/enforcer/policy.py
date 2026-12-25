@@ -137,6 +137,7 @@ class PolicyEnforcer:
         self._paused_until: datetime | None = self._parse_utc_iso(cache.get_meta("paused_until"))
         self._data: dict[str, Any] = default_policy_data(self._age_group)
         self._updated_at: str = ""
+        self._tamper_alert: dict[str, Any] | None = None
         self._subscribers: list[Callable[[dict[str, Any], int], None]] = []
 
         # Neo đồng hồ đơn điệu (monotonic anchor) + high-water mark chống chỉnh đồng hồ hệ thống (F1)
@@ -194,6 +195,19 @@ class PolicyEnforcer:
     def updated_at(self) -> str:
         with self._lock:
             return self._updated_at
+
+    @property
+    def tamper_alert(self) -> dict[str, Any] | None:
+        with self._lock:
+            return dict(self._tamper_alert) if self._tamper_alert is not None else None
+
+    def record_tamper_alert(self, alert: dict[str, Any]) -> None:
+        with self._lock:
+            self._tamper_alert = dict(alert)
+
+    def clear_tamper_alert(self) -> None:
+        with self._lock:
+            self._tamper_alert = None
 
     @property
     def age_group(self) -> str:
@@ -263,7 +277,17 @@ class PolicyEnforcer:
             return False
 
         if not verify_policy_signature(device_key, cached.child_id, cached.version, cached.data, cached.signature):
-            log.error("Chữ ký HMAC của policy trong SQLite cache KHÔNG HỢP LỆ (nghi ngờ bị chỉnh sửa)! Bỏ qua.")
+            msg = "Chữ ký HMAC của policy trong SQLite cache KHÔNG HỢP LỆ (nghi ngờ có người chỉnh sửa trái phép)! Đã từ chối áp dụng."
+            log.error(msg)
+            self.record_tamper_alert({
+                "tampered": True,
+                "reason": "invalid_local_cache_signature",
+                "message": msg,
+                "changed_fields": ["local_cache"],
+                "valid_version": self._version,
+                "tampered_version": cached.version,
+                "detected_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+            })
             self._notify_subscribers()
             return False
 
@@ -279,6 +303,24 @@ class PolicyEnforcer:
 
     def apply_remote_policy(self, payload: dict[str, Any], device_key: str | bytes) -> bool:
         """Xác thực chữ ký của phản hồi `GET /policy/device`, lưu cache và áp dụng nóng."""
+        if payload.get("tampered"):
+            alert = payload.get("tamper_alert") if isinstance(payload.get("tamper_alert"), dict) else {}
+            msg = str(
+                alert.get("message")
+                or "Chữ ký HMAC của policy KHÔNG HỢP LỆ! Có người đã chỉnh sửa policy trái phép trong cơ sở dữ liệu."
+            )
+            log.error("%s (từ chối áp dụng thay đổi không hợp lệ, giữ nguyên policy v%d)", msg, self.version)
+            self.record_tamper_alert({
+                "tampered": True,
+                "reason": alert.get("reason") or "invalid_db_signature",
+                "message": msg,
+                "changed_fields": list(alert.get("changed_fields") or []),
+                "valid_version": alert.get("valid_version", self.version),
+                "tampered_version": alert.get("tampered_version"),
+                "detected_at": alert.get("detected_at") or (datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"),
+            })
+            return False
+
         if payload.get("up_to_date"):
             return True
 
@@ -292,7 +334,17 @@ class PolicyEnforcer:
             return False
 
         if not verify_policy_signature(device_key, child_id, version, data, signature):
-            log.error("Xác thực HMAC thất bại cho policy version=%d! Từ chối áp dụng.", version)
+            msg = f"Xác thực HMAC thất bại cho policy version={version}! Chữ ký không hợp lệ, từ chối áp dụng."
+            log.error(msg)
+            self.record_tamper_alert({
+                "tampered": True,
+                "reason": "invalid_signature",
+                "message": msg,
+                "changed_fields": ["signature"],
+                "valid_version": self.version,
+                "tampered_version": version,
+                "detected_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
+            })
             return False
 
         saved = self.cache.save_policy(child_id, version, data, signature)
@@ -308,6 +360,7 @@ class PolicyEnforcer:
             self._version = saved.version
             self._data = saved.data
             self._updated_at = saved.updated_at
+            self._tamper_alert = None
             if "paused_until" in payload:
                 self._paused_until = paused_dt
             if norm_age is not None:
@@ -424,10 +477,12 @@ class PolicyEnforcer:
         with self._lock:
             schedule = self._data.get("schedule") or []
         if len(schedule) != 7:
-            return True
+            log.error("Cấu trúc schedule không hợp lệ (cần 7 hàng, nhận %d) -> fail-closed.", len(schedule))
+            return False
         row = schedule[dt.weekday()]  # 0 = Thứ Hai ... 6 = Chủ Nhật
-        if len(row) != 48:
-            return True
+        if not isinstance(row, str) or len(row) != 48:
+            log.error("Cấu trúc hàng schedule không hợp lệ (cần 48 khe 30p) -> fail-closed.")
+            return False
         slot = dt.hour * 2 + (dt.minute // 30)
         return row[slot] == "1"
 

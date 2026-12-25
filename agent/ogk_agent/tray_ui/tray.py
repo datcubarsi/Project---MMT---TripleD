@@ -98,7 +98,11 @@ class TrayApp:
 
                     in_grace = bool(q.get("in_grace_period", False))
                     grace_rem = int(q.get("grace_remaining_sec", 0))
-                    if locked:
+                    tampered = bool(st.get("policy_tampered", False))
+                    if tampered:
+                        color = "#dc2626"  # Đỏ: cảnh báo giả mạo policy
+                        self._status_text = "OpenPact — CẢNH BÁO: Chữ ký policy không hợp lệ!"
+                    elif locked:
                         color = "#dc2626"  # Đỏ: đang khóa
                         self._status_text = "OpenPact — Thiết bị đang tạm khóa"
                     elif in_grace:

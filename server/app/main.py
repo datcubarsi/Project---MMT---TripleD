@@ -9,12 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 import app.models  # noqa: F401  (đăng ký bảng vào metadata)
 from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, tasks, web
 from app.config import _DEV_KEY, settings
-from app.db import Base, engine
+from app.db import Base, SessionLocal, engine
+from app.models.policy import Policy
+from app.services.policy_service import seal_policy
 from app.services.Retention_job import retention_loop
 from app.ws import devices as ws_devices
 
@@ -42,6 +44,25 @@ async def lifespan(_: FastAPI):
             conn.execute(text("ALTER TABLE users ADD COLUMN totp_secret TEXT"))
         if "totp_enabled" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT 0"))
+        pol_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(policies)"))}
+        if "signature" not in pol_cols:
+            conn.execute(text("ALTER TABLE policies ADD COLUMN signature VARCHAR(64)"))
+        if "signed_snapshot" not in pol_cols:
+            conn.execute(text("ALTER TABLE policies ADD COLUMN signed_snapshot TEXT"))
+        if "tamper_detected_at" not in pol_cols:
+            conn.execute(text("ALTER TABLE policies ADD COLUMN tamper_detected_at DATETIME"))
+        if "tamper_signature_hash" not in pol_cols:
+            conn.execute(text("ALTER TABLE policies ADD COLUMN tamper_signature_hash VARCHAR(64)"))
+    # Ký bù các bản ghi policy cũ (trước khi có cột signature/signed_snapshot)
+    with SessionLocal() as db:
+        legacy = db.scalars(
+            select(Policy).where(Policy.signature.is_(None), Policy.signed_snapshot.is_(None))
+        ).all()
+        if legacy:
+            for pol in legacy:
+                if isinstance(pol.data, dict):
+                    seal_policy(pol)
+            db.commit()
     task = asyncio.create_task(retention_loop())
     try:
         yield

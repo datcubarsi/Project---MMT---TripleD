@@ -1,4 +1,5 @@
 """Nhận sự kiện từ agent theo lô. Lược đồ tối thiểu (NT2): từ chối mọi trường lạ; subject chỉ là tên ứng dụng/tên miền."""
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -14,6 +15,7 @@ from app.models.device import Device
 from app.models.event import Event
 from app.security.devices_auth import get_current_device
 
+log = logging.getLogger("ogk.events")
 router = APIRouter(prefix="/events", tags=["events"])
 
 EventType = Literal["app_start", "app_stop", "domain_query", "blocked_app", "blocked_domain",
@@ -55,6 +57,10 @@ def ingest(body: BatchIn, device: Device = Depends(get_current_device), db: Sess
     now = utcnow()
     for e in body.events:
         if e.device_id != device.id or e.child_id != device.child_id:
+            log.warning(
+                "POST /events/batch 403: token(device=%s, child=%s) != event(device=%s, child=%s, event_id=%s)",
+                device.id, device.child_id, e.device_id, e.child_id, e.event_id,
+            )
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Sự kiện không thuộc thiết bị này.")
 
     latest_ok = now + timedelta(minutes=settings.events_max_future_min)

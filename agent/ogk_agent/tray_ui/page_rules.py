@@ -38,8 +38,15 @@ class TransparencyRulesPage(tk.Frame):
 
     def _build(self) -> None:
         th = self.t
-        hdr = tk.Frame(self, bg=th["bg"])
-        hdr.pack(fill=tk.X, pady=(4, 14))
+        self.tamper_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#be123c", radius=18, pad_x=18, pad_y=12)
+        tb = self.tamper_banner.body
+        tk.Label(tb, text="⚠  CẢNH BÁO BẢO MẬT · CHỮ KÝ POLICY KHÔNG HỢP LỆ", font=(FONT_FAMILY, 8, "bold"), fg="#ffe4e6", bg="#be123c").pack(anchor="w")
+        self.lbl_tamper_banner = tk.Label(tb, text="", font=(FONT_FAMILY, 9, "bold"), fg="#ffffff", bg="#be123c", anchor="w", justify="left", wraplength=900)
+        self.lbl_tamper_banner.pack(anchor="w", pady=(2, 0))
+
+        self.hdr = tk.Frame(self, bg=th["bg"])
+        self.hdr.pack(fill=tk.X, pady=(4, 14))
+        hdr = self.hdr
         PillBadge(hdr, text="Minh bạch hai chiều", bg_outer=th["bg"], bg_fill=th["indigo_bg"], fg=th["indigo_fg"], font=(FONT_FAMILY, 9, "bold"), pad_x=12, height=24).pack(anchor="w")
         tk.Label(hdr, text="Ứng dụng này ghi nhận gì & Quy tắc hiện tại", font=(FONT_FAMILY, 20, "bold"), fg=th["text"], bg=th["bg"]).pack(anchor="w", pady=(6, 2))
         tk.Label(hdr, text="Mọi quy tắc và điều OpenPact làm đều công khai rõ ràng để em và Bố/Mẹ cùng đồng thuận.", font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["bg"]).pack(anchor="w")
@@ -113,6 +120,19 @@ class TransparencyRulesPage(tk.Frame):
 
     def render(self, policy: dict[str, Any]) -> None:
         th = self.t
+        if policy.get("policy_tampered"):
+            alert = policy.get("tamper_alert") if isinstance(policy.get("tamper_alert"), dict) else {}
+            msg = str(
+                alert.get("message")
+                or "Phát hiện có người đã chỉnh sửa policy không hợp lệ (chữ ký HMAC không khớp)!"
+            )
+            self.lbl_tamper_banner.configure(
+                text=f"{msg} Đang hiển thị chính sách hợp lệ gần nhất (v{policy.get('version', 0)})."
+            )
+            self.tamper_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+        else:
+            self.tamper_banner.pack_forget()
+
         pdata = policy.get("data") or {}
         age_group = policy.get("age_group") or "9-11"
         age_label = policy.get("age_label") or AGE_GROUP_LABELS.get(age_group, "9 – 11 tuổi")

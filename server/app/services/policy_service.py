@@ -1,14 +1,24 @@
 """Lược đồ và logic chính sách: mặc định cho trẻ 6-11 tuổi, kiểm tra hợp lệ, danh sách miễn chặn (NT6)."""
+import json
+import logging
 import re
-from typing import Literal
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import utcnow
+from app.models.audit import AuditLog
 from app.models.child import Child, DEFAULT_AGE_GROUP
 from app.models.policy import Policy
+from app.services.audit import write_audit
+from app.services.policy_signer import policy_tamper_hash, sign_db_policy, verify_db_policy
+
+log = logging.getLogger("ogk.policy")
 
 AGE_GROUP_DEFAULTS: dict[str, dict[str, int]] = {
     "6-8": {"daily_limit_min": 60, "quota_weekday_min": 60, "quota_weekend_min": 120},
@@ -215,6 +225,238 @@ def effective_data(data: dict) -> dict:
     return out
 
 
+@dataclass
+class PolicyIntegrityResult:
+    valid: bool
+    tampered: bool
+    valid_version: int
+    valid_data: dict[str, Any]
+    tampered_version: int | None = None
+    tampered_data: dict[str, Any] | None = None
+    changed_fields: list[str] = field(default_factory=list)
+    reason: str | None = None
+    detected_at: datetime | None = None
+    message: str | None = None
+
+    def to_alert_dict(self) -> dict[str, Any] | None:
+        if not self.tampered:
+            return None
+        return {
+            "tampered": True,
+            "reason": self.reason or "invalid_signature",
+            "message": self.message or "Chữ ký chính sách trong cơ sở dữ liệu không hợp lệ! Có người đã chỉnh sửa policy trái phép.",
+            "changed_fields": list(self.changed_fields),
+            "valid_version": self.valid_version,
+            "tampered_version": self.tampered_version,
+            "detected_at": (self.detected_at.isoformat() + "Z") if self.detected_at else None,
+        }
+
+
+_POLICY_FIELD_LABELS: dict[str, str] = {
+    "quota_weekday_min": "Hạn mức ngày thường",
+    "quota_weekend_min": "Hạn mức cuối tuần",
+    "schedule": "Khung thời gian học/được dùng máy",
+    "app_mode": "Chế độ kiểm soát ứng dụng",
+    "apps": "Danh sách quy tắc ứng dụng",
+    "blocked_domains": "Tên miền chặn riêng",
+    "allowed_domains": "Tên miền ngoại lệ cho phép",
+    "blocked_categories": "Nhóm web bị chặn",
+    "category_budgets_min": "Giới hạn giờ theo nhóm web",
+    "offline": "Quy tắc khi mất mạng",
+    "version": "Phiên bản chính sách",
+    "signature": "Chữ ký HMAC",
+}
+
+
+def policy_field_label(field_name: str) -> str:
+    return _POLICY_FIELD_LABELS.get(field_name, field_name)
+
+
+def seal_policy(pol: Policy) -> None:
+    """Ký HMAC cho bản ghi policy hiện tại và lưu bản chụp hợp lệ (mã hóa AES-GCM)."""
+    sig = sign_db_policy(pol.child_id, int(pol.version), pol.data)
+    snapshot = {
+        "child_id": pol.child_id,
+        "version": int(pol.version),
+        "data": pol.data,
+        "signature": sig,
+    }
+    pol.signature = sig
+    pol.signed_snapshot = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    pol.tamper_detected_at = None
+    pol.tamper_signature_hash = None
+
+
+def _load_valid_snapshot(pol: Policy) -> tuple[int, dict[str, Any]] | None:
+    raw = pol.signed_snapshot
+    if not raw:
+        return None
+    try:
+        snap = json.loads(raw)
+        if not isinstance(snap, dict):
+            return None
+        snap_child = snap.get("child_id")
+        snap_ver = snap.get("version")
+        snap_data = snap.get("data")
+        snap_sig = snap.get("signature")
+        if snap_child != pol.child_id or not isinstance(snap_ver, int) or not isinstance(snap_data, dict):
+            return None
+        if not verify_db_policy(pol.child_id, snap_ver, snap_data, snap_sig):
+            return None
+        return snap_ver, snap_data
+    except Exception:
+        return None
+
+
+def _recover_from_audit(db: Session, child_id: str) -> tuple[int, dict[str, Any]] | None:
+    row = db.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.target == f"child:{child_id}",
+            AuditLog.action == "policy.update",
+        )
+        .order_by(desc(AuditLog.id))
+        .limit(1)
+    )
+    if row is not None and isinstance(row.new_value, dict) and "quota_weekday_min" in row.new_value:
+        return 1, dict(row.new_value)
+    return None
+
+
+def _diff_policy_fields(
+    valid_version: int,
+    valid_data: dict[str, Any],
+    cur_version: Any,
+    cur_data: Any,
+    cur_signature: str | None,
+) -> list[str]:
+    changed: list[str] = []
+    if cur_version != valid_version:
+        changed.append("version")
+    if isinstance(cur_data, dict):
+        all_keys = sorted(set(valid_data.keys()) | set(cur_data.keys()))
+        for key in all_keys:
+            if valid_data.get(key) != cur_data.get(key):
+                changed.append(key)
+    else:
+        changed.append("data")
+    if not changed:
+        if not cur_signature:
+            changed.append("signature")
+        else:
+            changed.append("signature")
+    return changed
+
+
+def verify_and_audit_policy(
+    db: Session,
+    pol: Policy,
+    *,
+    ip: str = "db-integrity",
+    actor_id: str | None = None,
+    source: str = "server",
+) -> PolicyIntegrityResult:
+    """Xác thực chữ ký HMAC của policy trong DB; nếu bị sửa trái phép:
+    - Log lỗi nghiêm trọng trên server console
+    - Ghi toàn bộ chỉnh sửa không hợp lệ vào AuditLog (mỗi trạng thái sửa mới ghi 1 dòng)
+    - Trả về bản policy hợp lệ gần nhất để Agent & Dashboard KHÔNG hiển thị dữ liệu bị sửa.
+    """
+    raw_data = pol.data if isinstance(pol.data, dict) else {}
+    cur_version = int(pol.version) if isinstance(pol.version, int) else 0
+    if pol.signature and verify_db_policy(pol.child_id, cur_version, raw_data, pol.signature):
+        if pol.tamper_detected_at is not None or pol.tamper_signature_hash is not None:
+            pol.tamper_detected_at = None
+            pol.tamper_signature_hash = None
+            db.flush()
+        return PolicyIntegrityResult(
+            valid=True,
+            tampered=False,
+            valid_version=cur_version,
+            valid_data=dict(raw_data),
+        )
+
+    reason = "missing_signature" if not pol.signature else "invalid_signature"
+    snap = _load_valid_snapshot(pol)
+    if snap is not None:
+        valid_version, valid_data = snap
+    else:
+        audit_fb = _recover_from_audit(db, pol.child_id)
+        if audit_fb is not None:
+            valid_version, valid_data = audit_fb
+        else:
+            child = db.get(Child, pol.child_id)
+            age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
+            valid_version, valid_data = 1, default_policy_data(age_group)
+
+    changed_fields = _diff_policy_fields(valid_version, valid_data, pol.version, pol.data, pol.signature)
+    field_labels = [policy_field_label(f) for f in changed_fields]
+    message = (
+        "CẢNH BÁO: Phát hiện có người đã chỉnh sửa policy không hợp lệ trong cơ sở dữ liệu "
+        f"(chữ ký HMAC không khớp tại: {', '.join(field_labels)}). "
+        "Hệ thống giữ nguyên chính sách hợp lệ gần nhất và đã ghi nhận vào nhật ký kiểm toán."
+    )
+
+    now = utcnow()
+    t_hash = policy_tamper_hash(pol.version, pol.data, pol.signature)
+    if t_hash != pol.tamper_signature_hash:
+        log.error(
+            "CHỮ KÝ POLICY KHÔNG HỢP LỆ (child_id=%s, db_version=%s, valid_version=%s, source=%s, reason=%s, changed_fields=%s)",
+            pol.child_id,
+            pol.version,
+            valid_version,
+            source,
+            reason,
+            changed_fields,
+        )
+        old_payload = {
+            "version": valid_version,
+            **valid_data,
+        }
+        new_payload: dict[str, Any] = {
+            "version": pol.version,
+            "reason": reason,
+            "source": source,
+            "changed_fields": changed_fields,
+            "changed_field_labels": field_labels,
+            "tampered_signature": pol.signature,
+            "tampered_data": pol.data if isinstance(pol.data, dict) else {"raw": str(pol.data)},
+        }
+        if isinstance(pol.data, dict):
+            new_payload["diff"] = {
+                f: {
+                    "valid": valid_data.get(f) if f != "version" else valid_version,
+                    "tampered": pol.data.get(f) if f != "version" else pol.version,
+                }
+                for f in changed_fields
+                if f != "signature"
+            }
+        write_audit(
+            db,
+            action="policy.tamper_detected",
+            ip=ip,
+            actor_id=actor_id,
+            target=f"child:{pol.child_id}",
+            old=old_payload,
+            new=new_payload,
+        )
+        pol.tamper_detected_at = now
+        pol.tamper_signature_hash = t_hash
+        db.flush()
+
+    return PolicyIntegrityResult(
+        valid=False,
+        tampered=True,
+        valid_version=valid_version,
+        valid_data=dict(valid_data),
+        tampered_version=pol.version if isinstance(pol.version, int) else None,
+        tampered_data=dict(pol.data) if isinstance(pol.data, dict) else None,
+        changed_fields=changed_fields,
+        reason=reason,
+        detected_at=pol.tamper_detected_at or now,
+        message=message,
+    )
+
+
 def get_or_create_policy(db: Session, child_id: str, age_group: str | None = None) -> Policy:
     pol = db.get(Policy, child_id)
     if pol is None:
@@ -222,17 +464,29 @@ def get_or_create_policy(db: Session, child_id: str, age_group: str | None = Non
             child = db.get(Child, child_id)
             age_group = child.age_group if child is not None else DEFAULT_AGE_GROUP
         pol = Policy(child_id=child_id, version=1, data=default_policy_data(age_group), updated_at=utcnow())
+        seal_policy(pol)
         db.add(pol)
         db.flush()
     return pol
 
 
-def apply_policy(db: Session, child_id: str, new_data: dict, actor_id: str) -> tuple[dict, Policy]:
-    """Ghi chính sách mới, tăng version. Trả (dữ liệu cũ, bản ghi mới). Người gọi tự ghi audit và commit."""
+def apply_policy(
+    db: Session,
+    child_id: str,
+    new_data: dict,
+    actor_id: str,
+    *,
+    ip: str = "unknown",
+    source: str = "api.apply_policy",
+) -> tuple[dict, Policy]:
+    """Ghi chính sách mới, tăng version và ký HMAC. Trả (dữ liệu hợp lệ cũ, bản ghi mới). Người gọi tự ghi audit và commit."""
     pol = get_or_create_policy(db, child_id)
-    old = pol.data
+    integrity = verify_and_audit_policy(db, pol, ip=ip, actor_id=actor_id, source=source)
+    old = integrity.valid_data
+    base_ver = max(int(pol.version) if isinstance(pol.version, int) else 0, integrity.valid_version)
     pol.data = new_data          # gán đối tượng mới để SQLAlchemy nhận biết thay đổi JSON
-    pol.version += 1
+    pol.version = base_ver + 1
     pol.updated_at = utcnow()
     pol.updated_by = actor_id
+    seal_policy(pol)
     return old, pol

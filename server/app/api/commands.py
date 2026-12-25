@@ -19,7 +19,7 @@ from app.security.deps import client_ip, require_csrf, require_role
 from app.security.devices_auth import get_current_device
 from app.security.ownership import device_for_parent
 from app.services.audit import write_audit
-from app.services.policy_service import get_or_create_policy
+from app.services.policy_service import get_or_create_policy, verify_and_audit_policy
 from app.services.ws_manager import manager, push_from_sync
 
 router = APIRouter(tags=["commands"])
@@ -72,6 +72,7 @@ def heartbeat(
     device.locked = body.locked
     device.agent_version = body.agent_version
     pol = get_or_create_policy(db, device.child_id)
+    pol_check = verify_and_audit_policy(db, pol, ip=client_ip(request), actor_id=None, source="api.heartbeat")
 
     skew = None
     if body.agent_time is not None:
@@ -107,7 +108,7 @@ def heartbeat(
                     type="clock_tamper",
                     subject=f"clock_{direction}_{abs_sec}s",
                     duration_sec=min(86400, abs_sec),
-                    policy_id=f"v{pol.version}",
+                    policy_id=f"v{pol_check.valid_version}",
                 )
             )
 
@@ -124,13 +125,17 @@ def heartbeat(
             c.status, c.delivered_at = "delivered", now
     db.commit()
     manager.notify_heartbeat(device.id)
-    return {
+    resp_body = {
         "server_time": now.isoformat() + "Z",
         "clock_skew_sec": skew,
-        "policy_version": pol.version,
+        "policy_version": pol_check.valid_version,
+        "policy_tampered": pol_check.tampered,
         "purge_before": purge_before,
         "commands": [command_message(c) for c in cmds],
     }
+    if pol_check.tampered:
+        resp_body["policy_tamper_alert"] = pol_check.to_alert_dict()
+    return resp_body
 
 
 @router.post("/commands", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_csrf)])

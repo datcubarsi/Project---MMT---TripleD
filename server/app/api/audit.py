@@ -14,7 +14,7 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 
 # Những hành động liên quan đến luật/quyền của trẻ, hiển thị cho trẻ
 CHILD_VISIBLE_ACTIONS = (
-    "policy.update", "policy.pause", "child.update", "command.create", "request.create", "request.decided",
+    "policy.update", "policy.pause", "policy.tamper_detected", "child.update", "command.create", "request.create", "request.decided",
     "task.create", "task.complete", "task.decided", "task.delete",
     "device.enroll", "device.revoke", "device.uninstall", "device.uninstall_failed", "device.clock_tamper", "data.delete_all", "report.export",
 )

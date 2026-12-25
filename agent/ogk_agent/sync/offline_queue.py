@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+import httpx
+
 from ogk_agent.storage.sqlite_cache import SQLiteCache
 from ogk_agent.sync.client import DeviceRevokedError, ServerClient
 
@@ -120,11 +122,28 @@ class EventQueue:
 
     def flush_once(self) -> dict[str, int] | None:
         """Đẩy tối đa một lô sự kiện lên `POST /events/batch`. Trả thống kê hoặc None nếu không có/lỗi."""
-        if not self.client.is_enrolled:
+        creds = self.client.credentials
+        if creds is None:
             return None
         rows = self.cache.peek_events(limit=self.max_batch)
         if not rows:
             return {"accepted": 0, "duplicates": 0, "rejected": 0}
+
+        # Loại bỏ trước các sự kiện cũ còn sót lại từ lần ghép đôi trước (tránh kẹt lỗi 403 vĩnh viễn)
+        stale_ids = [
+            rid for rid, payload in rows
+            if payload.get("device_id") != creds.device_id or payload.get("child_id") != creds.child_id
+        ]
+        if stale_ids:
+            self.cache.delete_events(stale_ids)
+            stale_set = set(stale_ids)
+            rows = [(rid, payload) for rid, payload in rows if rid not in stale_set]
+            log.warning(
+                "Đã loại bỏ %d sự kiện cũ không khớp device_id/child_id hiện tại khỏi hàng đợi (tránh lỗi 403).",
+                len(stale_ids),
+            )
+            if not rows:
+                return {"accepted": 0, "duplicates": 0, "rejected": len(stale_ids)}
 
         row_ids = [rid for rid, _ in rows]
         events = [payload for _, payload in rows]
@@ -134,6 +153,18 @@ class EventQueue:
             log.warning("Thiết bị đã bị gỡ khi gửi sự kiện.")
             if self._on_revoked:
                 self._on_revoked()
+            return None
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            if status_code == 403:
+                dropped = self.cache.prune_stale_events(creds.device_id, creds.child_id)
+                log.error(
+                    "Server trả về 403 Forbidden cho POST /events/batch (%s). Đã dọn %d sự kiện lệch device_id/child_id.",
+                    exc.response.text[:200],
+                    dropped,
+                )
+            else:
+                log.warning("POST /events/batch thất bại (HTTP %d): %s", status_code, exc.response.text[:200])
             return None
         except Exception as exc:
             log.debug("Chưa thể gửi lô %d sự kiện (giữ trong hàng đợi ngoại tuyến): %s", len(events), exc)

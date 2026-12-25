@@ -353,6 +353,26 @@ class SQLiteCache:
         with self._lock:
             return int(self._conn.execute("SELECT COUNT(*) FROM event_queue").fetchone()[0])
 
+    def prune_stale_events(self, device_id: str, child_id: str) -> int:
+        """Xóa các sự kiện cũ trong hàng đợi không khớp device_id/child_id hiện tại (tránh kẹt lỗi 403 sau khi ghép đôi lại)."""
+        stale_ids: list[int] = []
+        with self._lock:
+            rows = self._conn.execute("SELECT id, payload_json FROM event_queue").fetchall()
+            for r in rows:
+                try:
+                    payload = json.loads(r["payload_json"])
+                except Exception:
+                    stale_ids.append(int(r["id"]))
+                    continue
+                if payload.get("device_id") != device_id or payload.get("child_id") != child_id:
+                    stale_ids.append(int(r["id"]))
+            if not stale_ids:
+                return 0
+            placeholders = ",".join("?" for _ in stale_ids)
+            cur = self._conn.execute(f"DELETE FROM event_queue WHERE id IN ({placeholders})", stale_ids)
+            self._conn.commit()
+            return int(cur.rowcount)
+
     # ---------- Recent Blocks (cho màn hình minh bạch NT3/NT5) ----------
 
     def record_block(self, kind: str, subject: str, reason: str, max_rows: int = 100) -> None:

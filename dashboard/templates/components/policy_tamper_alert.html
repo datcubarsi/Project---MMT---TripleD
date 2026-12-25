@@ -1,0 +1,110 @@
+{% if policy_tamper_alerts %}
+<div class="mb-5 space-y-3 reveal-item" role="alert" data-policy-tamper-banner>
+  {% for alert in policy_tamper_alerts %}
+  <div class="p-4 rounded-2xl bg-rose-600 text-white shadow-lg border border-rose-500 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div class="flex items-start gap-3">
+      <div class="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0 mt-0.5">
+        <i data-lucide="shield-alert" class="w-5 h-5 text-white"></i>
+      </div>
+      <div class="min-w-0">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-rose-100">
+          Cảnh báo bảo mật · Chữ ký policy không hợp lệ
+        </p>
+        <p class="text-sm font-bold leading-snug mt-0.5">
+          {% if role == 'parent' %}
+            Phát hiện chính sách của {{ alert.child_name }} bị chỉnh sửa trái phép trong cơ sở dữ liệu!
+          {% else %}
+            Có người đã chỉnh sửa chính sách không hợp lệ!
+          {% endif %}
+        </p>
+        <p class="text-xs text-rose-100 mt-1 leading-relaxed">
+          {% if role == 'parent' %}
+            Trường bị sửa: <strong>{{ alert.field_labels | join(', ') }}</strong>.
+            Hệ thống đang giữ nguyên bản hợp lệ gần nhất (v{{ alert.valid_version }}) và đã lưu toàn bộ chỉnh sửa không hợp lệ vào Nhật ký kiểm toán (Audit Log).
+          {% else %}
+            Hệ thống đã chặn mọi thay đổi không hợp lệ và tiếp tục hiển thị đúng chính sách hợp lệ gần nhất (v{{ alert.valid_version }}).
+          {% endif %}
+        </p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      {% if role == 'parent' %}
+      <a href="/parent/reports?child_id={{ alert.child_id }}" class="px-3 py-1.5 rounded-xl bg-white text-rose-700 text-xs font-bold hover:bg-rose-50 transition-colors">
+        Xem Audit Log
+      </a>
+      <a href="/parent/rules?child_id={{ alert.child_id }}" class="px-3 py-1.5 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 border border-white/25 transition-colors">
+        Kiểm tra & Ký lại
+      </a>
+      {% endif %}
+      <button type="button" onclick="openModal('modal-policy-tamper')" class="px-3 py-1.5 rounded-xl bg-white/15 text-white text-xs font-bold hover:bg-white/25 transition-colors">
+        Chi tiết
+      </button>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Popup cảnh báo chỉnh sửa policy không hợp lệ -->
+<div id="modal-policy-tamper" data-modal class="flex fixed inset-0 z-[60] items-center justify-center p-4 bg-slate-900/55 backdrop-blur-sm">
+  <div class="pro-card rounded-3xl w-full max-w-lg p-6 sm:p-7 bg-white shadow-2xl border-2 border-rose-500/40">
+    <div class="flex items-start gap-3.5">
+      <div class="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-600 flex items-center justify-center shrink-0">
+        <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+      </div>
+      <div class="min-w-0 flex-1">
+        <span class="tinted-rose px-2.5 py-0.5 rounded-full text-[11px] font-bold">Chữ ký HMAC không hợp lệ</span>
+        <h3 class="text-lg font-extrabold tracking-tight-pro text-slate-900 mt-1.5">
+          {% if role == 'parent' %}
+            Cảnh báo: Có người đã chỉnh sửa policy trái phép!
+          {% else %}
+            Cảnh báo: Có người đã chỉnh policy không hợp lệ!
+          {% endif %}
+        </h3>
+        <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
+          {% if role == 'parent' %}
+            Chữ ký số HMAC-SHA256 của bản ghi chính sách trong cơ sở dữ liệu không khớp. Hệ thống đã <strong>từ chối áp dụng mọi thay đổi này</strong>, giữ nguyên bản hợp lệ gần nhất và <strong>lưu toàn bộ chỉnh sửa không hợp lệ vào Audit Log</strong>.
+          {% else %}
+            Chính sách vừa bị chỉnh sửa trái phép nên chữ ký không hợp lệ. Hệ thống <strong>không hiển thị và không áp dụng</strong> thay đổi này — mọi quy tắc đang hiện trên màn hình là bản hợp lệ gần nhất từ Bố/Mẹ.
+          {% endif %}
+        </p>
+      </div>
+    </div>
+
+    <div class="mt-4 space-y-2.5 max-h-52 overflow-y-auto">
+      {% for alert in policy_tamper_alerts %}
+      <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-xs text-rose-950 space-y-1">
+        {% if role == 'parent' %}
+        <p class="font-bold">Hồ sơ: {{ alert.child_name }} (bản hợp lệ: v{{ alert.valid_version }}{% if alert.tampered_version is not none and alert.tampered_version != alert.valid_version %} → bản bị sửa: v{{ alert.tampered_version }}{% endif %})</p>
+        <p>Các mục bị chỉnh sửa: <strong>{{ alert.field_labels | join(', ') }}</strong></p>
+        {% if alert.detected_at %}
+        <p class="text-[11px] text-rose-700 font-mono">Phát hiện lúc: {{ alert.detected_at }}</p>
+        {% endif %}
+        {% else %}
+        <p class="font-bold">Các mục bị sửa trái phép đã bị chặn: {{ alert.field_labels | join(', ') }}</p>
+        <p class="text-[11px] text-rose-700">Đang hiển thị bản hợp lệ gần nhất (v{{ alert.valid_version }}). Bố/Mẹ đã nhận được cảnh báo để kiểm tra.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="mt-6 flex flex-wrap items-center justify-end gap-2">
+      {% if role == 'parent' and active_tamper_alert %}
+      <a href="/parent/reports?child_id={{ active_tamper_alert.child_id }}" class="pro-btn pro-btn-ghost px-4 py-2 text-xs text-rose-700">
+        Xem Audit Log
+      </a>
+      <a href="/parent/rules?child_id={{ active_tamper_alert.child_id }}" class="pro-btn pro-btn-primary px-4 py-2 text-xs">
+        Kiểm tra & Ký lại policy
+      </a>
+      {% endif %}
+      <button type="button" onclick="closeModal('modal-policy-tamper')" class="pro-btn {{ 'pro-btn-ghost' if role == 'parent' else 'pro-btn-primary' }} px-4 py-2 text-xs">
+        Đã hiểu
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    if (window.openModal) window.openModal("modal-policy-tamper");
+  });
+</script>
+{% endif %}

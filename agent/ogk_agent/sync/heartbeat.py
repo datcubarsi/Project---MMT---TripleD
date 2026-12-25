@@ -35,6 +35,8 @@ class HeartbeatWorker:
         on_purge_cache: Callable[[str | None], None] | None = None,
         on_beat: Callable[[], None] | None = None,
         on_server_time: Callable[[datetime], None] | None = None,
+        on_policy_tamper: Callable[[dict[str, Any]], None] | None = None,
+        on_policy_valid: Callable[[], None] | None = None,
         interval_sec: int = 60,
     ) -> None:
         self.cache = cache
@@ -46,6 +48,8 @@ class HeartbeatWorker:
         self._on_purge_cache = on_purge_cache
         self._on_beat = on_beat
         self._on_server_time = on_server_time
+        self._on_policy_tamper = on_policy_tamper
+        self._on_policy_valid = on_policy_valid
         self.interval_sec = max(5, int(interval_sec))
 
         self._stop = threading.Event()
@@ -72,6 +76,17 @@ class HeartbeatWorker:
 
             if resp.get("up_to_date"):
                 return True
+            if resp.get("tampered"):
+                alert = resp.get("tamper_alert") if isinstance(resp.get("tamper_alert"), dict) else {}
+                log.error(
+                    "CẢNH BÁO: Chữ ký policy KHÔNG HỢP LỆ (version=%s, changed_fields=%s)! Từ chối áp dụng.",
+                    resp.get("version"),
+                    alert.get("changed_fields"),
+                )
+                self._on_policy_fetched(resp)
+                if self._on_policy_tamper:
+                    self._on_policy_tamper(alert)
+                return False
             ok = self._on_policy_fetched(resp)
             if ok:
                 log.info("Đã cập nhật policy mới version=%s", resp.get("version"))
@@ -126,10 +141,23 @@ class HeartbeatWorker:
             if str(purge_before) != str(last_purged or ""):
                 self._on_purge_cache(str(purge_before))
 
-        # Kiểm tra lệch phiên bản policy
-        server_ver = resp.get("policy_version")
-        if server_ver is not None and int(server_ver) != local_ver:
-            self.sync_policy(force=False)
+        # Kiểm tra cảnh báo chỉnh sửa policy trái phép (chữ ký HMAC không hợp lệ trong DB)
+        if resp.get("policy_tampered"):
+            alert = resp.get("policy_tamper_alert") if isinstance(resp.get("policy_tamper_alert"), dict) else {}
+            log.error(
+                "CẢNH BÁO: Server phát hiện chữ ký policy KHÔNG HỢP LỆ trong DB (changed_fields=%s)! Giữ nguyên bản hợp lệ.",
+                alert.get("changed_fields"),
+            )
+            if self._on_policy_tamper:
+                self._on_policy_tamper(alert)
+            self.sync_policy(force=True)
+        else:
+            if resp.get("policy_tampered") is False and self._on_policy_valid:
+                self._on_policy_valid()
+            # Kiểm tra lệch phiên bản policy
+            server_ver = resp.get("policy_version")
+            if server_ver is not None and int(server_ver) != local_ver:
+                self.sync_policy(force=False)
 
         if self._on_beat:
             try:
