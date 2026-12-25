@@ -110,7 +110,7 @@ class SQLiteCache:
                 );
                 """
             )
-            # Migration an toàn cho DB cục bộ cũ chưa có cột grace_used_sec
+           
             cols = {r["name"] for r in cur.execute("PRAGMA table_info(quota_state)").fetchall()}
             if "grace_used_sec" not in cols:
                 cur.execute("ALTER TABLE quota_state ADD COLUMN grace_used_sec INTEGER NOT NULL DEFAULT 0")
@@ -120,7 +120,7 @@ class SQLiteCache:
         with self._lock:
             self._conn.close()
 
-    # ---------- Key-Value metadata ----------
+  
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         with self._lock:
@@ -179,7 +179,7 @@ class SQLiteCache:
         if cur is None or day_str > cur:
             self.set_meta("max_seen_date", day_str)
 
-    # ---------- Policy Cache ----------
+   
 
     def save_policy(self, child_id: str, version: int, data: dict[str, Any], signature: str) -> CachedPolicy:
         now = _utcnow_iso()
@@ -221,7 +221,7 @@ class SQLiteCache:
             self._conn.execute("DELETE FROM policy_cache")
             self._conn.commit()
 
-    # ---------- Quota State ----------
+   
 
     def load_quota(self, day_str: str) -> QuotaSnapshot:
         with self._lock:
@@ -280,7 +280,7 @@ class SQLiteCache:
             )
             self._conn.commit()
 
-    # ---------- Processed Commands (Idempotency) ----------
+  
 
     def is_command_processed(self, command_id: str) -> bool:
         with self._lock:
@@ -321,7 +321,7 @@ class SQLiteCache:
                 )
             except sqlite3.Error:
                 return False
-            # Giữ kích thước hàng đợi không vượt quá giới hạn (xóa sự kiện cũ nhất nếu offline quá lâu)
+          
             count = self._conn.execute("SELECT COUNT(*) FROM event_queue").fetchone()[0]
             if count > max_queue:
                 excess = count - max_queue
@@ -373,7 +373,7 @@ class SQLiteCache:
             self._conn.commit()
             return int(cur.rowcount)
 
-    # ---------- Recent Blocks (cho màn hình minh bạch NT3/NT5) ----------
+   
 
     def record_block(self, kind: str, subject: str, reason: str, max_rows: int = 100) -> None:
         with self._lock:

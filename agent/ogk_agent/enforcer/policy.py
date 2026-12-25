@@ -380,8 +380,6 @@ class PolicyEnforcer:
             except Exception as exc:
                 log.exception("Lỗi khi phân phối policy tới module đăng ký: %s", exc)
 
-    # ---------- Đồng hồ hiệu chỉnh, lịch 7x48 và chính sách ngoại tuyến ----------
-
     def sync_server_time(
         self,
         server_utc: datetime,
@@ -430,7 +428,7 @@ class PolicyEnforcer:
 
             cur_skew = self.cache.get_clock_skew_sec()
             if cur_skew != self._last_checked_skew:
-                # Đồng bộ lại neo nếu skew được cập nhật từ bên ngoài (heartbeat hoặc test)
+               
                 self._anchor_utc = wall - timedelta(seconds=cur_skew)
                 self._anchor_mono = mono
                 self._last_checked_skew = cur_skew
@@ -442,7 +440,7 @@ class PolicyEnforcer:
             jump_sec = int((effective_wall - expected_utc).total_seconds())
 
             if abs(jump_sec) >= threshold_sec:
-                # Tự động bù skew để adjusted_utc_now() tiếp tục chạy đúng theo expected_utc
+               
                 new_skew = int((wall - expected_utc).total_seconds())
                 self.cache.set_clock_skew_sec(new_skew)
                 self._last_checked_skew = new_skew

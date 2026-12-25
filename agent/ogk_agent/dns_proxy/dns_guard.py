@@ -25,7 +25,6 @@ from typing import Callable
 
 log = logging.getLogger("ogk_agent.dns_guard")
 
-# Các IP máy chủ DoH bootstrap phổ biến bị Chrome/Edge hardcode khi bật Secure DNS
 DOH_BOOTSTRAP_IPS: tuple[str, ...] = (
     "8.8.8.8",
     "8.8.4.4",
@@ -147,7 +146,6 @@ class DNSBypassGuard:
             raise RuntimeError(proc.stderr.strip() or f"PowerShell exit {proc.returncode}")
         return proc.stdout.strip()
 
-    # ---------- Lớp 1: Windows Firewall chặn DNS 53 / DoT 853 / DoH Bootstrap ----------
 
     def apply_firewall_rules(self) -> bool:
         """Tạo quy tắc Windows Firewall chặn DNS đi thẳng ra 8.8.8.8:53, DoT:853 và IP bootstrap DoH:443."""
@@ -216,7 +214,7 @@ class DNSBypassGuard:
         except Exception as exc:
             log.warning("Không gỡ được quy tắc Firewall DNSGuard: %s", exc)
 
-    # ---------- Lớp 2: Watchdog giám sát & tự khôi phục khi DNS bị đổi sang 8.8.8.8 ----------
+
 
     def enforce_dns_once(self) -> list[tuple[str, list[str]]]:
         """Kiểm tra DNS các card mạng đang Up; nếu bị đổi sang IP lạ (VD: 8.8.8.8) -> ép lại về loopback ngay.

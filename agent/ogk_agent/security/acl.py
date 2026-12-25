@@ -23,8 +23,8 @@ def restrict_directory_acl(path: Path) -> bool:
                 str(path),
                 "/inheritance:r",
                 "/grant:r",
-                "*S-1-5-18:(OI)(CI)F",     # NT AUTHORITY\SYSTEM
-                "*S-1-5-32-544:(OI)(CI)F",  # BUILTIN\Administrators
+                "*S-1-5-18:(OI)(CI)F",     
+                "*S-1-5-32-544:(OI)(CI)F",  
             ],
             capture_output=True,
             text=True,

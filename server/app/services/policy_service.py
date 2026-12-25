@@ -59,19 +59,19 @@ def always_allowed_domains() -> tuple[str, ...]:
 
 
 def _schedule_window(wd_start: int, wd_end: int, we_start: int, we_end: int) -> list[str]:
-    def day(first: int, last: int) -> str:  # 48 khe 30 phút; '1' = được dùng máy
+    def day(first: int, last: int) -> str:  
         return "".join("1" if first <= i < last else "0" for i in range(48))
 
     return [day(wd_start, wd_end)] * 5 + [day(we_start, we_end)] * 2
 
 
 def _default_schedule() -> list[str]:
-    return _schedule_window(14, 42, 14, 44)  # T2-T6: 07:00-21:00; T7-CN: 07:00-22:00
+    return _schedule_window(14, 42, 14, 44)  
 
 
 AGE_GROUP_POLICY_PRESETS: dict[str, dict] = {
     "6-8": {
-        "schedule": _schedule_window(14, 40, 14, 42),  # 07:00-20:00 / 07:00-21:00
+        "schedule": _schedule_window(14, 40, 14, 42), 
         "app_mode": "blocklist",
         "apps": [
             {"name": "discord.exe", "sha256": None, "category": "social_media", "action": "block"},
@@ -82,21 +82,21 @@ AGE_GROUP_POLICY_PRESETS: dict[str, dict] = {
         "category_budgets_min": {"entertainment": 30},
     },
     "9-11": {
-        "schedule": _schedule_window(14, 42, 14, 44),  # 07:00-21:00 / 07:00-22:00
+        "schedule": _schedule_window(14, 42, 14, 44), 
         "app_mode": "blocklist",
         "apps": [],
         "blocked_categories": ["social_media", "inappropriate"],
         "category_budgets_min": {},
     },
     "12-14": {
-        "schedule": _schedule_window(13, 44, 13, 45),  # 06:30-22:00 / 06:30-22:30
+        "schedule": _schedule_window(13, 44, 13, 45),  
         "app_mode": "blocklist",
         "apps": [{"name": "steam.exe", "sha256": None, "category": "games", "action": "block"}],
         "blocked_categories": ["social_media", "inappropriate"],
         "category_budgets_min": {"games": 45, "entertainment": 60},
     },
     "15-17": {
-        "schedule": _schedule_window(12, 46, 12, 47),  # 06:00-23:00 / 06:00-23:30
+        "schedule": _schedule_window(12, 46, 12, 47),  
         "app_mode": "blocklist",
         "apps": [],
         "blocked_categories": ["inappropriate"],
@@ -121,9 +121,9 @@ def age_group_policy_preset(age_group: str | None) -> dict:
 class AppRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
-    sha256: str | None = None  # đối chiếu mã băm tệp thực thi, để đổi tên tệp vẫn nhận diện được
-    category: Category | None = None  # phân nhóm ứng dụng (education, games, entertainment...) để đếm ngân sách độc lập
-    action: Literal["allow", "limit", "block"] | None = None  # allow | limit (theo ngân sách nhóm) | block
+    sha256: str | None = None  
+    category: Category | None = None  
+    action: Literal["allow", "limit", "block"] | None = None 
 
     @field_validator("name")
     @classmethod
@@ -157,14 +157,14 @@ class PolicyData(BaseModel):
 
     quota_weekday_min: int = Field(90, ge=0, le=1440)
     quota_weekend_min: int = Field(180, ge=0, le=1440)
-    schedule: list[str] = Field(default_factory=_default_schedule)  # ma trận 7x48, hàng 0 = Thứ Hai
+    schedule: list[str] = Field(default_factory=_default_schedule)  
     app_mode: Literal["blocklist", "allowlist"] = "blocklist"
     apps: list[AppRule] = Field(default_factory=list, max_length=500)
     blocked_domains: list[str] = Field(default_factory=list, max_length=5000)
     allowed_domains: list[str] = Field(default_factory=list, max_length=2000)
     # Mặc định cho trẻ 6-11 tuổi: chặn mạng xã hội và nội dung không phù hợp lứa tuổi
     blocked_categories: list[Category] = Field(default_factory=lambda: ["social_media", "inappropriate"])
-    category_budgets_min: dict[Category, int] = Field(default_factory=dict)  # ví dụ {"games": 45}
+    category_budgets_min: dict[Category, int] = Field(default_factory=dict)  
     offline: OfflinePolicy = Field(default_factory=OfflinePolicy)
 
     @field_validator("schedule")
@@ -484,7 +484,7 @@ def apply_policy(
     integrity = verify_and_audit_policy(db, pol, ip=ip, actor_id=actor_id, source=source)
     old = integrity.valid_data
     base_ver = max(int(pol.version) if isinstance(pol.version, int) else 0, integrity.valid_version)
-    pol.data = new_data          # gán đối tượng mới để SQLAlchemy nhận biết thay đổi JSON
+    pol.data = new_data          
     pol.version = base_ver + 1
     pol.updated_at = utcnow()
     pol.updated_by = actor_id

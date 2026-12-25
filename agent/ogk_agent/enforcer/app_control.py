@@ -25,7 +25,6 @@ import psutil
 
 log = logging.getLogger("ogk_agent.app_control")
 
-# Các tiến trình hệ thống cốt lõi của Windows & bản thân agent không bao giờ bị chặn ở chế độ allowlist
 PROTECTED_SYSTEM_APPS: frozenset[str] = frozenset(
     {
         "system",

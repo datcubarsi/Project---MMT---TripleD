@@ -137,14 +137,14 @@ class HeartbeatWorker:
         elif resp.get("clock_skew_sec") is not None:
             self.cache.set_clock_skew_sec(int(resp["clock_skew_sec"]))
 
-        # Đồng bộ yêu cầu xóa dữ liệu trẻ nếu có khi agent từng offline
+     
         purge_before = resp.get("purge_before")
         if purge_before and self._on_purge_cache:
             last_purged = self.cache.get_meta("last_purged_at")
             if str(purge_before) != str(last_purged or ""):
                 self._on_purge_cache(str(purge_before))
 
-        # Kiểm tra cảnh báo chỉnh sửa policy trái phép (chữ ký HMAC không hợp lệ trong DB)
+
         if resp.get("policy_tampered"):
             alert = resp.get("policy_tamper_alert") if isinstance(resp.get("policy_tamper_alert"), dict) else {}
             log.error(

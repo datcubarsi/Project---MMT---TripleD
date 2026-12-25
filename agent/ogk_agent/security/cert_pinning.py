@@ -60,7 +60,7 @@ def verify_peer_cert_der(cert_der: bytes | None, allowed_pins: Iterable[str]) ->
     """Xác minh chứng chỉ DER của server có khớp ít nhất một pin trong `allowed_pins` không."""
     pins = [p.strip() for p in allowed_pins if p and p.strip()]
     if not pins:
-        return True  # Không cấu hình pin -> chỉ dùng xác thực TLS tiêu chuẩn
+        return True  
     if not cert_der:
         raise CertificatePinError("Không nhận được chứng chỉ TLS từ server để kiểm tra pin.")
 
