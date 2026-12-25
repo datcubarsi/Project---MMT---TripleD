@@ -334,7 +334,7 @@ class LocalDNSProxy:
         with self._cache_lock:
             hit = self._resp_cache.get(cache_key)
             if hit and hit[0] > now:
-                # Thay 2 byte đầu bằng Transaction ID của truy vấn hiện tại
+                
                 return raw_query[:2] + hit[1][2:]
 
         # 4. Chuyển tiếp lên upstream DNS
@@ -352,7 +352,6 @@ class LocalDNSProxy:
                 pass
             return wire_resp
 
-        # Nếu upstream không phản hồi -> SERVFAIL
         fail = dns.message.make_response(req)
         fail.set_rcode(dns.rcode.SERVFAIL)
         return fail.to_wire()

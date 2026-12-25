@@ -17,7 +17,7 @@ import dns.rrset
 
 log = logging.getLogger("ogk_agent.safesearch")
 
-# Các tên miền Google phổ biến (toàn cầu + Việt Nam) -> forcesafesearch.google.com
+
 _GOOGLE_SEARCH_HOSTS = (
     "google.com",
     "www.google.com",
@@ -78,7 +78,7 @@ class SafeSearchEnforcer:
         self._upstream = tuple(upstream_dns) or ("8.8.8.8",)
         self._map = build_default_safesearch_map(youtube_moderate=youtube_moderate)
         self._cache_ttl = cache_ttl_sec
-        # (target_domain, rdtype) -> (expires_monotonic, list[str])
+      
         self._ip_cache: dict[tuple[str, int], tuple[float, list[str]]] = {}
 
     @property
@@ -121,7 +121,6 @@ class SafeSearchEnforcer:
             except Exception as exc:
                 log.debug("Không phân giải được SafeSearch target %s qua %s: %s", target, server, exc)
 
-        # Fallback VIP chính thức nếu upstream tạm không phản hồi (hỗ trợ cả IPv4 A và IPv6 AAAA)
         if not ips and rdtype == dns.rdatatype.A:
             fallback_vips = {
                 "forcesafesearch.google.com": ["216.239.38.120"],

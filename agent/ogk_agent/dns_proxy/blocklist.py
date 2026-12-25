@@ -79,9 +79,9 @@ def _iter_domain_suffixes(domain: str) -> Iterable[str]:
 
 @dataclass(frozen=True)
 class DomainDecision:
-    action: str          # "allow" | "block"
-    reason: str          # "mandatory_allow" | "allowed_domain" | "doh_bypass" | "blocked_domain" | "category:<cat>" | "budget_exceeded:<cat>" | "default_allow"
-    category: str        # "education" | "entertainment" | "social_media" | "games" | "inappropriate" | "uncategorized"
+    action: str         
+    reason: str        
+    category: str        
 
 
 class BlocklistManager:

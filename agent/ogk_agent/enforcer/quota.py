@@ -30,8 +30,8 @@ from ogk_agent.storage.sqlite_cache import QuotaSnapshot, SQLiteCache
 log = logging.getLogger("ogk_agent.quota")
 
 WARNING_MINUTES = (10, 5, 1)
-DEFAULT_IDLE_THRESHOLD_SEC = 300   # 5 phút không thao tác -> dừng đếm (F1)
-DEFAULT_GRACE_PERIOD_SEC = 60      # 60 giây ân hạn lưu bài trước khi khóa khi hết quota (F1)
+DEFAULT_IDLE_THRESHOLD_SEC = 300   
+DEFAULT_GRACE_PERIOD_SEC = 60     
 
 
 class _LASTINPUTINFO(ctypes.Structure):
@@ -66,7 +66,6 @@ def is_windows_workstation_locked() -> bool:
     try:
         kernel32 = ctypes.windll.kernel32
         wtsapi32 = ctypes.windll.wtsapi32
-        # 1. Ưu tiên WTSQuerySessionInformationW (WTSSessionInfoEx = 25): hoạt động trên cả Session 0 & Session 1
         active_sid = kernel32.WTSGetActiveConsoleSessionId()
         if active_sid != 0xFFFFFFFF:
             buf = ctypes.c_void_p()
@@ -74,13 +73,13 @@ def is_windows_workstation_locked() -> bool:
             if wtsapi32.WTSQuerySessionInformationW(0, active_sid, 25, ctypes.byref(buf), ctypes.byref(nbytes)):
                 try:
                     if buf.value and nbytes.value >= 16:
-                        # WTSINFOEXW: Level (u32), SessionId (u32), SessionState (u32), SessionFlags (u32)
+                       
                         vals = (ctypes.c_uint32 * 4).from_address(buf.value)
                         level, flags = int(vals[0]), int(vals[3])
                         if level == 1:
-                            if flags == 0:    # WTS_SESSIONSTATE_LOCK
+                            if flags == 0:    
                                 return True
-                            if flags == 1:    # WTS_SESSIONSTATE_UNLOCK
+                            if flags == 1:    
                                 return False
                 finally:
                     if buf.value:
@@ -88,17 +87,17 @@ def is_windows_workstation_locked() -> bool:
     except Exception:
         pass
 
-    # 2. Fallback cho interactive session (Session != 0): kiểm tra input desktop qua OpenInputDesktop
+
     try:
         kernel32 = ctypes.windll.kernel32
         user32 = ctypes.windll.user32
         my_sid = wintypes.DWORD(0)
         if kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(my_sid)) and my_sid.value == 0:
-            return False  # Windows Service ở Session 0 không có quyền mở desktop người dùng trực tiếp
+            return False  
 
         hdesk = user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
         if not hdesk:
-            # ERROR_ACCESS_DENIED (5) trên interactive session xảy ra khi đang ở màn hình khóa Winlogon
+        
             return kernel32.GetLastError() == 5
         try:
             name_buf = ctypes.create_unicode_buffer(256)
@@ -305,7 +304,6 @@ class QuotaEnforcer:
         self._emit_event("override_granted", f"add_time_{minutes}m", added_sec)
         self._push_notify("Đã được cộng thêm giờ", f"Bố/mẹ đã cộng thêm {minutes} phút sử dụng hôm nay.")
 
-    # ---------- Truy vấn trạng thái (cho Heartbeat & Tray UI) ----------
 
     def _is_in_grace_locked(self, total_limit: int, now_mono: float) -> tuple[bool, int]:
         if self._state.locked or self.grace_period_sec <= 0:
@@ -369,7 +367,7 @@ class QuotaEnforcer:
                 "category_budgets": cat_status,
             }
 
-    # ---------- Vòng lặp đếm & thực thi ----------
+
 
     def tick(
         self,
@@ -383,7 +381,6 @@ class QuotaEnforcer:
         step = self.tick_sec if elapsed_sec is None else max(0, int(elapsed_sec))
         mono_now = time.monotonic() if now_mono is None else now_mono
 
-        # Kiểm tra chống chỉnh đồng hồ trước khi đánh giá ngày / lịch / quota
         self._check_clock_tamper(wall_utc=now_utc, now_mono=mono_now)
 
         if is_active is None:
@@ -413,8 +410,6 @@ class QuotaEnforcer:
                 total_limit = self.policy.daily_quota_sec() + self._state.extra_time_sec
                 prev_used = self._state.used_today_sec
                 was_over_limit = prev_used >= total_limit
-
-                # Nếu đang không khóa và người dùng đang hoạt động -> cộng thời gian sử dụng thực
                 if active and not self._state.locked and step > 0:
                     if not was_over_limit:
                         self._state.used_today_sec = min(86400, prev_used + step)
@@ -479,7 +474,6 @@ class QuotaEnforcer:
 
                 self._transition_lock(should_lock, reason)
 
-                # Lưu SQLite định kỳ mỗi 10 giây (hoặc ngay khi cảnh báo / vào ân hạn)
                 self._persist_counter += step
                 if self._persist_counter >= 10 or warnings_to_send or grace_started_now:
                     self.cache.save_quota(self._state)
@@ -493,7 +487,6 @@ class QuotaEnforcer:
                     f"Nhóm {', '.join(sorted(exhausted_changed))} đã hết thời gian cho phép hôm nay.",
                 )
 
-        # Phát mốc cảnh báo nhỏ nhất gần nhất nếu nhảy qua nhiều mốc, hoặc từng mốc theo thứ tự
         for mins in warnings_to_send:
             self._emit_event("quota_warning", f"remaining_{mins}m", 0)
             self._push_notify(
@@ -521,7 +514,7 @@ class QuotaEnforcer:
                 self._last_os_lock_at = time.monotonic()
                 lock_windows_workstation()
         elif should_lock and self.enforce_os_lock:
-            # Nếu trẻ mở lại phiên trong khi vẫn bị khóa (ngoài giờ / hết quota / parent_lock) -> khóa lại trong ≤ 5 giây
+            
             now_m = time.monotonic()
             if now_m - self._last_os_lock_at >= 5.0 and not self._is_workstation_locked():
                 self._last_os_lock_at = now_m
@@ -568,7 +561,7 @@ class QuotaEnforcer:
             delta = max(0.0, now_mono - last_mono)
             last_mono = now_mono
             if delta > sleep_jump_cap:
-                # Máy vừa thức dậy sau Sleep/Hibernate: không cộng thời gian ngủ đông vào thời lượng sử dụng
+      
                 acc = 0.0
                 self.tick(elapsed_sec=0, now_mono=now_mono)
                 continue

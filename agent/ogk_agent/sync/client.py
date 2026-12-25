@@ -31,9 +31,9 @@ def get_device_fingerprint() -> str:
         platform.machine(),
         str(uuid.getnode()),
     ]
-    # Đọc MachineGuid từ Windows Registry nếu chạy trên Windows để bền vững hơn MAC address
+
     try:
-        import winreg  # type: ignore[import-not-found]
+        import winreg  
 
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
             guid, _ = winreg.QueryValueEx(key, "MachineGuid")
@@ -201,7 +201,7 @@ class ServerClient:
                 raise DeviceRevokedError("Token bị từ chối sau khi refresh; thiết bị có thể đã bị gỡ.")
         return resp
 
-    # ---------- Device APIs ----------
+  
 
     def fetch_policy(self, current_version: int | None = None) -> dict[str, Any]:
         params = {"version": current_version} if current_version is not None else None

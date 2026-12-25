@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy import select, text
 
-import app.models  # noqa: F401  (đăng ký bảng vào metadata)
+import app.models 
 from app.api import audit, auth, child_requests, children, commands, enroll, events, policy, reports, tasks, web
 from app.config import _DEV_KEY, settings
 from app.db import Base, SessionLocal, engine
@@ -22,7 +22,7 @@ from app.ws import devices as ws_devices
 
 log = logging.getLogger("ogk")
 
-# server/app/main.py -> thư mục gốc dự án là 2 cấp trên server/; dashboard nằm ở <gốc>/dashboard
+
 DASHBOARD_DIR = Path(__file__).resolve().parents[2] / "dashboard"
 
 
@@ -30,7 +30,7 @@ DASHBOARD_DIR = Path(__file__).resolve().parents[2] / "dashboard"
 async def lifespan(_: FastAPI):
     if settings.master_key == _DEV_KEY:
         log.warning("Đang dùng OGK_MASTER_KEY mặc định (chỉ dành cho dev). Production bắt buộc đặt khóa riêng.")
-    Base.metadata.create_all(engine)  # giai đoạn đầu; về sau thay bằng Alembic migration
+    Base.metadata.create_all(engine)  
     with engine.begin() as conn:
         child_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(children)"))}
         if "age_group" not in child_cols:
@@ -58,7 +58,7 @@ async def lifespan(_: FastAPI):
             conn.execute(text("ALTER TABLE devices ADD COLUMN tray_visible BOOLEAN NOT NULL DEFAULT 1"))
         if "monitoring_paused_reason" not in dev_cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN monitoring_paused_reason VARCHAR(64)"))
-    # Ký bù các bản ghi policy cũ (trước khi có cột signature/signed_snapshot)
+
     with SessionLocal() as db:
         legacy = db.scalars(
             select(Policy).where(Policy.signature.is_(None), Policy.signed_snapshot.is_(None))
@@ -84,7 +84,7 @@ def create_app() -> FastAPI:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
-        resp.headers.setdefault("Cache-Control", "no-store")  # dữ liệu của trẻ không được cache
+        resp.headers.setdefault("Cache-Control", "no-store") 
         if settings.cookie_secure:
             resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return resp
@@ -93,7 +93,7 @@ def create_app() -> FastAPI:
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=origins,            # không dùng "*" vì cần allow_credentials (cookie phiên)
+        allow_origins=origins,            
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
@@ -107,7 +107,6 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok"}
 
-    # Nếu đã có thư mục dashboard/static thì phục vụ luôn tại /static (frontend cùng origin, khỏi cần CORS)
     static_dir = DASHBOARD_DIR / "static"
     if static_dir.is_dir():
         application.mount("/static", StaticFiles(directory=static_dir), name="static")

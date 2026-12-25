@@ -56,8 +56,8 @@ class _LocalIPCServer:
         runtime = self.runtime
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-                return  # Giữ log gọn gàng
+            def log_message(self, format: str, *args: Any) -> None:  
+                return  
 
             def _send_json(self, code: int, payload: Any) -> None:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -68,7 +68,7 @@ class _LocalIPCServer:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None: 
                 path = urlparse(self.path).path
                 if path == "/status":
                     self._send_json(200, runtime.get_status_snapshot())
@@ -91,7 +91,7 @@ class _LocalIPCServer:
                 else:
                     self._send_json(404, {"error": "Not found"})
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None: 
                 path = urlparse(self.path).path
                 if path == "/sync":
                     length = int(self.headers.get("Content-Length", "0"))
@@ -813,13 +813,13 @@ class AgentRuntime:
             self._stop_event.wait(timeout=1.0)
 
 
-# ---------- Windows Service (pywin32) ----------
+
 
 try:
-    import servicemanager  # type: ignore[import-not-found]
-    import win32event  # type: ignore[import-not-found]
-    import win32service  # type: ignore[import-not-found]
-    import win32serviceutil  # type: ignore[import-not-found]
+    import servicemanager 
+    import win32event  
+    import win32service  
+    import win32serviceutil 
 
     _HAS_PYWIN32 = True
 except ImportError:
@@ -838,13 +838,13 @@ if _HAS_PYWIN32:
             self._hwait_stop = win32event.CreateEvent(None, 0, 0, None)
             self._runtime: AgentRuntime | None = None
 
-        def SvcStop(self) -> None:  # noqa: N802
+        def SvcStop(self) -> None:  
             self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
             if self._runtime:
                 self._runtime.stop()
             win32event.SetEvent(self._hwait_stop)
 
-        def SvcDoRun(self) -> None:  # noqa: N802
+        def SvcDoRun(self) -> None:  
             servicemanager.LogMsg(
                 servicemanager.EVENTLOG_INFORMATION_TYPE,
                 servicemanager.PYS_SERVICE_STARTED,
@@ -856,7 +856,6 @@ if _HAS_PYWIN32:
             win32event.WaitForSingleObject(self._hwait_stop, win32event.INFINITE)
 
 
-# ---------- CLI Entry Point ----------
 
 def _setup_logging(verbose: bool = False) -> None:
     logging.basicConfig(
@@ -868,7 +867,6 @@ def _setup_logging(verbose: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
 
-    # Hỗ trợ các lệnh Windows Service chuẩn của pywin32 (install / start / stop / remove / debug)
     if args_list and args_list[0] in ("install", "update", "remove", "start", "stop", "restart", "debug"):
         if not _HAS_PYWIN32:
             print("Lỗi: Cần cài đặt `pywin32` (`pip install pywin32`) để quản lý Windows Service.")

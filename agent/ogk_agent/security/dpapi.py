@@ -36,7 +36,7 @@ def _make_blob(data: bytes) -> tuple[_DATA_BLOB, ctypes.Array]:
 def dpapi_protect(plaintext: bytes, *, machine_scope: bool = False) -> bytes:
     """Mã hóa dữ liệu bằng Windows DPAPI. Trên OS không phải Windows sẽ mã hóa fallback an toàn cho test."""
     if os.name != "nt":
-        # Fallback cho môi trường unit test Linux/macOS
+      
         return b"PLAIN-NONWIN:" + base64.b64encode(plaintext)
 
     crypt32 = ctypes.windll.crypt32
