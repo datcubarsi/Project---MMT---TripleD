@@ -305,3 +305,50 @@ def test_parent_pause_api_dashboard_banner_and_strict_tray(parent_client: TestCl
     with pytest.raises(SystemExit) as exc:
         TrayApp(strict_tray=True).run()
     assert exc.value.code == 1
+
+
+def test_tray_watchdog_auto_suspends_on_timeout_and_resumes_when_icon_returns(tmp_path):
+    """Mất tín hiệu Tray quá ngưỡng hoặc lỗi icon -> tự tạm dừng DNS/HTTP/App/Quota, chỉ chạy lại khi icon hiển thị lại."""
+    import time
+    from ogk_agent.config import AgentConfig
+
+    cfg = AgentConfig(
+        data_dir=tmp_path / "watchdog_agent",
+        enable_dns_proxy=False,
+        enable_http_proxy=False,
+        ipc_port=find_free_port(),
+        tray_watchdog_timeout_sec=5.0,
+    )
+    rt = AgentRuntime(cfg)
+    rt.ipc.start()
+    try:
+        ipc_base = f"http://127.0.0.1:{rt.ipc.port}"
+        with httpx.Client(base_url=ipc_base, timeout=3.0) as ipc:
+            # 1. Tray gửi nhịp tim sống -> vũ trang watchdog, đang giám sát bình thường
+            hb = ipc.post("/tray/heartbeat", json={"visible": True})
+            assert hb.status_code == 200 and hb.json()["monitoring_suspended"] is False
+            assert rt.app_control._paused is False and rt.dns_proxy._paused is False
+
+            # 2. Quá ngưỡng mất tín hiệu Tray -> watchdog tự tạm dừng toàn bộ bộ lọc & đếm quota
+            assert rt.check_tray_watchdog(now_mono=time.monotonic() + 10.0) is True
+            st = ipc.get("/status").json()
+            assert st["monitoring_suspended"] is True
+            assert st["tray_visible"] is False
+            assert st["monitoring_paused_reason"] == "tray_signal_timeout"
+            assert rt.dns_proxy._paused is True
+            assert rt.http_proxy._paused is True
+            assert rt.app_control._paused is True
+            assert rt.quota.external_pause is True
+
+            # 3. Tray hiển thị trở lại -> tự động khôi phục giám sát
+            restored = ipc.post("/tray/heartbeat", json={"visible": True})
+            assert restored.status_code == 200 and restored.json()["monitoring_suspended"] is False
+            st2 = ipc.get("/status").json()
+            assert st2["tray_visible"] is True
+            assert st2["monitoring_paused_reason"] is None
+            assert rt.dns_proxy._paused is False
+            assert rt.http_proxy._paused is False
+            assert rt.app_control._paused is False
+            assert rt.quota.external_pause is False
+    finally:
+        rt.stop()

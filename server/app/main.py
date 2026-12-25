@@ -53,6 +53,11 @@ async def lifespan(_: FastAPI):
             conn.execute(text("ALTER TABLE policies ADD COLUMN tamper_detected_at DATETIME"))
         if "tamper_signature_hash" not in pol_cols:
             conn.execute(text("ALTER TABLE policies ADD COLUMN tamper_signature_hash VARCHAR(64)"))
+        dev_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(devices)"))}
+        if "tray_visible" not in dev_cols:
+            conn.execute(text("ALTER TABLE devices ADD COLUMN tray_visible BOOLEAN NOT NULL DEFAULT 1"))
+        if "monitoring_paused_reason" not in dev_cols:
+            conn.execute(text("ALTER TABLE devices ADD COLUMN monitoring_paused_reason VARCHAR(64)"))
     # Ký bù các bản ghi policy cũ (trước khi có cột signature/signed_snapshot)
     with SessionLocal() as db:
         legacy = db.scalars(

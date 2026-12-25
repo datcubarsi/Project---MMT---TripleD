@@ -110,6 +110,9 @@ class HeartbeatWorker:
                 locked=bool(status.get("locked", False)),
                 agent_version=__version__,
                 agent_time=agent_time,
+                tray_visible=status.get("tray_visible"),
+                monitoring_active=status.get("monitoring_active"),
+                tray_reason=status.get("tray_reason"),
             )
         except DeviceRevokedError:
             self.online = False

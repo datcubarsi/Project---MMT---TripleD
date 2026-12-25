@@ -28,6 +28,8 @@ class Device(Base):
     last_policy_version: Mapped[int] = mapped_column(Integer, default=0)
     used_today_sec: Mapped[int] = mapped_column(Integer, default=0)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    tray_visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    monitoring_paused_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     agent_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
     clock_skew_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
 

@@ -86,10 +86,22 @@ class TrayApp:
             except Exception as exc:
                 log.debug("Không hiện được tray notification: %s", exc)
 
+    def _report_tray_heartbeat(self, *, visible: bool, error: str | None = None, client: httpx.Client | None = None) -> None:
+        payload = {"visible": bool(visible), "error": error}
+        try:
+            if client is not None:
+                client.post("/tray/heartbeat", json=payload)
+            else:
+                with httpx.Client(base_url=self.ipc_url, timeout=2.0) as tmp:
+                    tmp.post("/tray/heartbeat", json=payload)
+        except Exception:
+            pass
+
     def _poll_loop(self) -> None:
         with httpx.Client(base_url=self.ipc_url, timeout=3.0) as client:
             while not self._stop.is_set():
                 try:
+                    self._report_tray_heartbeat(visible=(self._icon is not None), error=None, client=client)
                     st = client.get("/status").json()
                     q = st.get("quota") or {}
                     rem = int(q.get("remaining_sec", 0))
@@ -144,6 +156,7 @@ class TrayApp:
         try:
             import pystray  # type: ignore[import-not-found]
         except ImportError:
+            self._report_tray_heartbeat(visible=False, error="tray_icon_import_error")
             if self.strict_tray:
                 log.error("Không có `pystray` để hiển thị biểu tượng khay hệ thống -> dừng theo quy tắc không chạy ẩn (F5).")
                 raise SystemExit(1)
@@ -163,16 +176,27 @@ class TrayApp:
         )
         self._icon = pystray.Icon("OpenPactAgent", _make_shield_icon("#16a34a"), self._status_text, menu)
         poller = threading.Thread(target=self._poll_loop, name="ogk-tray-poller", daemon=True)
-        poller.start()
+
+        def _on_setup(icon: Any) -> None:
+            icon.visible = True
+            self._report_tray_heartbeat(visible=True, error=None)
+            poller.start()
+
+        reported_error = False
         try:
-            self._icon.run()
+            self._icon.run(setup=_on_setup)
         except Exception as exc:
-            log.error("Biểu tượng khay hệ thống gặp lỗi khi hiển thị (%s) -> dừng (F5).", exc)
+            reported_error = True
+            self._report_tray_heartbeat(visible=False, error="tray_icon_error")
+            log.error("Biểu tượng khay hệ thống gặp lỗi khi hiển thị (%s) -> tự tạm dừng giám sát (F5).", exc)
             if self.strict_tray:
                 raise SystemExit(1) from exc
         finally:
+            if not reported_error:
+                self._report_tray_heartbeat(visible=False, error="tray_closed")
             self._stop.set()
-            poller.join(timeout=2.0)
+            if poller.is_alive():
+                poller.join(timeout=2.0)
 
     def stop(self) -> None:
         self._stop.set()

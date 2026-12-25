@@ -89,6 +89,8 @@ class AgentConfig:
     lock_system_dns: bool = False       # Bật True để tự kiểm tra chống đổi DNS thủ công & chặn port 53 ngoài
     enforce_restricted_acl: bool = False
     show_block_dialog: bool = True      # Hiển thị cửa sổ giải thích lý do khi chặn ứng dụng, không im lặng (F2)
+    require_tray_watchdog: bool = False # Bật True để tự tạm dừng giám sát khi mất icon / mất tín hiệu Tray
+    tray_watchdog_timeout_sec: float = 15.0  # Ngưỡng mất tín hiệu Tray (giây) trước khi tự tạm dừng giám sát
 
     # Local IPC cho Tray UI (Session 1 <-> Service Session 0)
     ipc_host: str = "127.0.0.1"
@@ -192,6 +194,8 @@ def load_config(data_dir: Path | str | None = None, server_url: str | None = Non
         lock_system_dns=_env_bool("OGK_LOCK_SYSTEM_DNS", False),
         enforce_restricted_acl=_env_bool("OGK_ENFORCE_ACL", False),
         show_block_dialog=_env_bool("OGK_SHOW_BLOCK_DIALOG", True),
+        require_tray_watchdog=_env_bool("OGK_REQUIRE_TRAY", False),
+        tray_watchdog_timeout_sec=float(os.getenv("OGK_TRAY_WATCHDOG_TIMEOUT_SEC", "15")),
         ipc_host=os.getenv("OGK_IPC_HOST", "127.0.0.1"),
         ipc_port=int(os.getenv("OGK_IPC_PORT", str(saved.get("ipc_port", 47831)))),
         categories_csv=Path(cat_env) if cat_env else _find_data_file("categories.csv"),

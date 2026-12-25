@@ -264,3 +264,71 @@ def test_e2e_parent_pause_nt1_startup_and_nt4_block_explanation(live_server: str
             )
         finally:
             runtime.stop()
+
+
+def test_e2e_tray_loss_auto_suspends_reports_parent_and_resumes_on_restore(live_server: str, make_agent_config):
+    """Mất icon/tín hiệu Tray quá ngưỡng -> tự tạm dừng giám sát, gọi Backend API ghi AuditLog + báo Dashboard; chỉ chạy lại khi icon trở lại."""
+    from tests.conftest import find_free_port
+
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "tray_wd_parent@openpact.app",
+            "full_name": "Watchdog Parent",
+            "password": "WatchdogPass#2026!",
+        })
+        login = parent_http.post(
+            "/auth/login",
+            json={"email": "tray_wd_parent@openpact.app", "password": "WatchdogPass#2026!"},
+        ).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+
+        child = parent_http.post("/children", json={"display_name": "Minh Khôi", "age_group": "9-11"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        ipc_port = find_free_port()
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600, ipc_port=ipc_port)
+        cfg.tray_watchdog_timeout_sec = 5.0
+        runtime = AgentRuntime(cfg)
+        creds = runtime.client.enroll_claim(code, device_name="PC-Watchdog")
+        runtime.start(start_ws=True, start_ipc=True)
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{ipc_port}", timeout=5.0) as ipc_http:
+                # 1. Tray UI kết nối & báo biểu tượng đang hiển thị
+                assert ipc_http.post("/tray/heartbeat", json={"visible": True}).status_code == 200
+                assert runtime.monitoring_suspended is False
+
+                # 2. Lỗi tạo icon hoặc mất tín hiệu quá ngưỡng -> tự tạm dừng giám sát & gọi POST /devices/tray-status
+                assert ipc_http.post("/tray/heartbeat", json={"visible": False, "error": "tray_icon_error"}).status_code == 200
+                assert runtime.monitoring_suspended is True
+                assert runtime.dns_proxy._paused is True
+                assert runtime.app_control._paused is True
+                assert runtime.quota.external_pause is True
+
+                # Kiểm tra Backend API /devices, /audit/children/{id}/rules và Dashboard /parent/overview đều ghi nhận & báo phụ huynh
+                devs = parent_http.get("/enroll/devices").json()
+                target_dev = next(d for d in devs if d["id"] == creds.device_id)
+                assert target_dev["tray_visible"] is False
+                assert target_dev["monitoring_paused_reason"] == "tray_icon_error"
+
+                audits = parent_http.get(f"/audit/children/{child['id']}/rules").json()
+                assert any(a["action"] == "device.tray_lost" for a in audits)
+
+                ov = parent_http.get(f"/parent/overview?child_id={child['id']}")
+                assert ov.status_code == 200 and "Mất Tray" in ov.text and "tự tạm dừng giám sát" in ov.text
+
+                # 3. Biểu tượng Tray hiển thị trở lại -> tự chạy lại giám sát & báo device.tray_restored
+                assert ipc_http.post("/tray/heartbeat", json={"visible": True}).status_code == 200
+                assert runtime.monitoring_suspended is False
+                assert runtime.dns_proxy._paused is False
+                assert runtime.app_control._paused is False
+                assert runtime.quota.external_pause is False
+
+                devs2 = parent_http.get("/enroll/devices").json()
+                target_dev2 = next(d for d in devs2 if d["id"] == creds.device_id)
+                assert target_dev2["tray_visible"] is True
+                assert target_dev2["monitoring_paused_reason"] is None
+
+                audits2 = parent_http.get(f"/audit/children/{child['id']}/rules").json()
+                assert any(a["action"] == "device.tray_restored" for a in audits2)
+        finally:
+            runtime.stop()

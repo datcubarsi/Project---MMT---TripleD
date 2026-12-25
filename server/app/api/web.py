@@ -276,14 +276,19 @@ def _build_child_vm(
     used_today_sec = 0
     any_online = False
     any_locked = False
+    any_tray_lost = False
     active_count = 0
     for d in devices_db:
         online = manager.is_online(d.id)
+        d_tray_vis = bool(getattr(d, "tray_visible", True))
+        d_pause_reason = getattr(d, "monitoring_paused_reason", None)
         if d.status == "active":
             active_count += 1
             used_today_sec += int(d.used_today_sec or 0)
             any_online = any_online or online
             any_locked = any_locked or bool(d.locked)
+            if not d_tray_vis or d_pause_reason:
+                any_tray_lost = True
         devices_vm.append(
             {
                 "id": d.id,
@@ -291,6 +296,8 @@ def _build_child_vm(
                 "status": d.status,
                 "online": online,
                 "locked": bool(d.locked),
+                "tray_visible": d_tray_vis,
+                "monitoring_paused_reason": d_pause_reason,
                 "used_today_sec": int(d.used_today_sec or 0),
                 "used_today_str": _fmt_sec(d.used_today_sec),
                 "last_seen_str": _fmt_dt(d.last_seen_at),
@@ -409,6 +416,7 @@ def _build_child_vm(
         "active_device_count": active_count,
         "online": any_online,
         "locked": any_locked,
+        "any_tray_lost": any_tray_lost,
         "paused": paused_until_dt is not None,
         "paused_until": paused_until_str,
         "bonus_min": bonus_min,
@@ -768,6 +776,19 @@ def _format_audit_entry(
         badge_class = "tinted-rose"
         dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị"
         detail = f"Phát hiện nhập sai email hoặc mật khẩu phụ huynh khi gỡ cài đặt trên {dev_name}"
+
+    elif action == "device.tray_lost":
+        action_label = "Mất biểu tượng Tray (tạm dừng giám sát)"
+        badge_class = "tinted-rose"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị"
+        reason_code = new.get("reason") or "tray_lost"
+        detail = f"Tạm dừng giám sát trên {dev_name} vì mất icon hoặc tín hiệu Tray UI ({reason_code}), không chạy ẩn"
+
+    elif action == "device.tray_restored":
+        action_label = "Khôi phục Tray & tiếp tục giám sát"
+        badge_class = "tinted-emerald"
+        dev_name = new.get("device_name") or device_names.get(str(new.get("device_id") or "")) or "thiết bị"
+        detail = f"Biểu tượng Tray đã hiển thị trở lại trên {dev_name}, tiếp tục thực thi chính sách"
 
     elif action == "child.update":
         action_label = "Đổi nhóm tuổi"

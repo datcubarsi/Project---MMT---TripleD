@@ -170,11 +170,27 @@ class QuotaEnforcer:
         self._recent_cat_activity: dict[str, tuple[float, float]] = {}
         self._last_exhausted: set[str] = set()
         self._grace_notified: bool = self._state.grace_used_sec > 0
+        self._external_pause: bool = False
         self._persist_counter: int = 0
         self._last_os_lock_at: float = 0.0
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def set_external_pause(self, paused: bool) -> None:
+        """Tạm dừng/chạy lại bộ đếm từ Watchdog bên ngoài (ví dụ mất icon Tray — không chạy ẩn)."""
+        with self._lock:
+            self._external_pause = bool(paused)
+            if self._external_pause:
+                self._state.grace_used_sec = 0
+                self._grace_notified = False
+                if not self._state.manual_lock:
+                    self._transition_lock(False, "")
+
+    @property
+    def external_pause(self) -> bool:
+        with self._lock:
+            return self._external_pause
 
     def reload_from_cache(self) -> None:
         """Nạp lại trạng thái quota từ SQLite (dùng sau khi phụ huynh xóa dữ liệu trẻ)."""
@@ -345,7 +361,8 @@ class QuotaEnforcer:
                 "locked": self._state.locked,
                 "lock_reason": self._state.lock_reason,
                 "manual_lock": self._state.manual_lock,
-                "paused": self.policy.is_paused,
+                "paused": self.policy.is_paused or self._external_pause,
+                "tray_suspended": self._external_pause,
                 "paused_until": self.policy.paused_until_iso,
                 "within_schedule": self.policy.is_within_schedule(),
                 "offline_status": self.policy.evaluate_offline_status(),
@@ -381,7 +398,7 @@ class QuotaEnforcer:
 
         with self._lock:
             self._ensure_today(wall_utc=now_utc)
-            if self.policy.is_paused:
+            if self.policy.is_paused or self._external_pause:
                 self._state.grace_used_sec = 0
                 self._grace_notified = False
                 if self._last_exhausted:

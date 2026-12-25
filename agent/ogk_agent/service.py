@@ -143,6 +143,27 @@ class _LocalIPCServer:
                         self._send_json(400, {"error": str(exc)})
                     return
 
+                if path == "/tray/heartbeat":
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        raw = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
+                        body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+                        runtime.handle_tray_heartbeat(
+                            visible=bool(body.get("visible", True)),
+                            error=body.get("error"),
+                        )
+                        self._send_json(
+                            200,
+                            {
+                                "tray_visible": runtime.tray_visible,
+                                "monitoring_suspended": runtime.monitoring_suspended,
+                                "reason": runtime.monitoring_paused_reason,
+                            },
+                        )
+                    except Exception as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    return
+
                 self._send_json(404, {"error": "Not found"})
 
         try:
@@ -193,6 +214,13 @@ class AgentRuntime:
         self._last_tamper_notif_key: str = ""
         self._stop_event = threading.Event()
         self.revoked: bool = False
+        self._tray_lock = threading.RLock()
+        self._tray_visible: bool = True
+        self._tray_suspended: bool = False
+        self._tray_suspend_reason: str | None = None
+        self._tray_watchdog_armed: bool = bool(config.require_tray_watchdog)
+        self._tray_last_heartbeat_mono: float | None = None
+        self._tray_watchdog_thread: threading.Thread | None = None
 
         # 1. Chính sách
         self.policy = PolicyEnforcer(self.cache)
@@ -322,9 +350,94 @@ class AgentRuntime:
             return items
 
     def _sync_pause_enforcers(self) -> None:
-        paused = self.policy.is_paused
-        self.dns_proxy.set_paused(paused)
-        self.app_control.set_paused(paused)
+        with self._tray_lock:
+            tray_suspended = self._tray_suspended
+        paused_all = self.policy.is_paused or tray_suspended
+        self.dns_proxy.set_paused(paused_all)
+        self.http_proxy.set_paused(paused_all)
+        self.app_control.set_paused(paused_all)
+        self.quota.set_external_pause(tray_suspended)
+
+    @property
+    def tray_visible(self) -> bool:
+        with self._tray_lock:
+            return self._tray_visible
+
+    @property
+    def monitoring_suspended(self) -> bool:
+        with self._tray_lock:
+            return self._tray_suspended
+
+    @property
+    def monitoring_paused_reason(self) -> str | None:
+        with self._tray_lock:
+            return self._tray_suspend_reason
+
+    def _set_tray_suspended(self, suspended: bool, *, reason: str | None = None) -> bool:
+        with self._tray_lock:
+            changed = suspended != self._tray_suspended or (suspended and reason and reason != self._tray_suspend_reason)
+            was = self._tray_suspended
+            self._tray_suspended = bool(suspended)
+            self._tray_visible = not self._tray_suspended
+            self._tray_suspend_reason = (reason or "tray_lost") if self._tray_suspended else None
+        self._sync_pause_enforcers()
+        if self._tray_suspended != was:
+            if self._tray_suspended:
+                log.warning(
+                    "Mất biểu tượng hoặc tín hiệu Tray UI (%s) -> TỰ TẠM DỪNG GIÁM SÁT (không chạy ẩn).",
+                    reason or "tray_lost",
+                )
+                self.push_notification(
+                    "Đã tạm dừng giám sát",
+                    "Mất biểu tượng khay OpenPact — hệ thống tự tạm dừng giám sát (không chạy ẩn) cho đến khi biểu tượng hiển thị trở lại.",
+                    kind="tray_suspended",
+                )
+            else:
+                log.info("Biểu tượng Tray UI đã hiển thị trở lại (%s) -> TIẾP TỤC GIÁM SÁT.", reason or "tray_restored")
+                self.push_notification(
+                    "OpenPact đã hoạt động trở lại",
+                    "Biểu tượng khay đã hiển thị trở lại, tiếp tục thực thi quy tắc đồng hành và bảo vệ.",
+                    kind="tray_restored",
+                )
+        if changed and self.client.is_enrolled:
+            try:
+                self.client.report_tray_status(
+                    tray_visible=not self._tray_suspended,
+                    monitoring_active=not self._tray_suspended,
+                    reason=reason or ("tray_restored" if not self._tray_suspended else "tray_lost"),
+                )
+            except Exception as exc:
+                log.debug("Chưa gửi ngay được trạng thái Tray lên Server (sẽ đồng bộ qua Heartbeat): %s", exc)
+        return changed
+
+    def handle_tray_heartbeat(self, *, visible: bool, error: str | None = None) -> None:
+        now_m = time.monotonic()
+        with self._tray_lock:
+            self._tray_watchdog_armed = True
+            self._tray_last_heartbeat_mono = now_m
+        if not visible:
+            self._set_tray_suspended(True, reason=error or "tray_icon_error")
+        else:
+            if self.monitoring_suspended or not self.tray_visible:
+                self._set_tray_suspended(False, reason="tray_restored")
+
+    def check_tray_watchdog(self, now_mono: float | None = None) -> bool:
+        now_m = time.monotonic() if now_mono is None else float(now_mono)
+        with self._tray_lock:
+            if not self._tray_watchdog_armed or self._tray_suspended or self._tray_last_heartbeat_mono is None:
+                return False
+            elapsed = now_m - self._tray_last_heartbeat_mono
+            if elapsed <= float(self.config.tray_watchdog_timeout_sec):
+                return False
+        self._set_tray_suspended(True, reason="tray_signal_timeout")
+        return True
+
+    def _tray_watchdog_loop(self) -> None:
+        while not self._stop_event.wait(timeout=2.0):
+            try:
+                self.check_tray_watchdog()
+            except Exception as exc:
+                log.debug("Lỗi kiểm tra Tray Watchdog: %s", exc)
 
     def _on_heartbeat_tick(self) -> None:
         self._sync_pause_enforcers()
@@ -469,6 +582,9 @@ class AgentRuntime:
             "policy_version": self.policy.version,
             "used_today_sec": q["used_today_sec"],
             "locked": q["locked"],
+            "tray_visible": self.tray_visible,
+            "monitoring_active": not self.monitoring_suspended,
+            "tray_reason": self.monitoring_paused_reason,
         }
 
     # ---------- Xử lý lệnh từ phụ huynh & yêu cầu từ trẻ ----------
@@ -593,8 +709,11 @@ class AgentRuntime:
             "age_group": self.policy.age_group,
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
-            "paused": self.policy.is_paused,
+            "paused": self.policy.is_paused or self.monitoring_suspended,
             "paused_until": self.policy.paused_until_iso,
+            "tray_visible": self.tray_visible,
+            "monitoring_suspended": self.monitoring_suspended,
+            "monitoring_paused_reason": self.monitoring_paused_reason,
             "server_url": creds.server_url if creds else self.config.server_url,
             "online": self.heartbeat.online or self.websocket.connected,
             "ws_connected": self.websocket.connected,
@@ -613,8 +732,11 @@ class AgentRuntime:
             "age_group": self.policy.age_group,
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
-            "paused": self.policy.is_paused,
+            "paused": self.policy.is_paused or self.monitoring_suspended,
             "paused_until": self.policy.paused_until_iso,
+            "tray_visible": self.tray_visible,
+            "monitoring_suspended": self.monitoring_suspended,
+            "monitoring_paused_reason": self.monitoring_paused_reason,
             "policy_tampered": tamper_alert is not None,
             "tamper_alert": tamper_alert,
             "data": self.policy.data,
@@ -650,6 +772,14 @@ class AgentRuntime:
             self.websocket.start()
         if start_ipc:
             self.ipc.start()
+            if self.config.require_tray_watchdog:
+                with self._tray_lock:
+                    self._tray_watchdog_armed = True
+                    self._tray_last_heartbeat_mono = time.monotonic()
+            self._tray_watchdog_thread = threading.Thread(
+                target=self._tray_watchdog_loop, name="ogk-tray-watchdog", daemon=True
+            )
+            self._tray_watchdog_thread.start()
 
         self.push_notification(
             "OpenPact đang hoạt động",
@@ -661,6 +791,9 @@ class AgentRuntime:
     def stop(self) -> None:
         log.info("Đang dừng OGK Agent an toàn...")
         self._stop_event.set()
+        if self._tray_watchdog_thread:
+            self._tray_watchdog_thread.join(timeout=3.0)
+            self._tray_watchdog_thread = None
         self.ipc.stop()
         self.websocket.stop()
         self.heartbeat.stop()
@@ -766,7 +899,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--enforce-lock", action="store_true", help="Gọi LockWorkStation() thật khi khóa máy")
     p_run.add_argument("--http-proxy-port", type=int, default=None, help="Bật HTTP/HTTPS proxy lọc theo đường dẫn tại cổng này")
     p_run.add_argument("--tray", action="store_true", help="Tự mở kèm giao diện System Tray / Minh bạch cho trẻ")
-    p_run.add_argument("--require-tray", action="store_true", help="Tự dừng Agent nếu không hiển thị được biểu tượng khay (F5)")
+    p_run.add_argument("--require-tray", action="store_true", help="Tự tạm dừng giám sát nếu mất icon / mất tín hiệu Tray (F5)")
+    p_run.add_argument("--tray-timeout", type=float, default=None, help="Ngưỡng mất tín hiệu Tray (giây) trước khi tự tạm dừng giám sát")
 
     p_harden = sub.add_parser("harden-dns", help="Xem/áp dụng chính sách trình duyệt tắt DoH (Chrome/Edge/Firefox)")
     p_harden.add_argument("--apply", action="store_true", help="Ghi khóa Group Policy Registry tắt DoH cho Chrome & Edge (cần Admin)")
@@ -920,6 +1054,10 @@ def main(argv: list[str] | None = None) -> int:
         if ns.http_proxy_port is not None:
             cfg.enable_http_proxy = True
             cfg.http_proxy_port = ns.http_proxy_port
+        if ns.require_tray:
+            cfg.require_tray_watchdog = True
+        if ns.tray_timeout is not None:
+            cfg.tray_watchdog_timeout_sec = max(2.0, float(ns.tray_timeout))
 
         runtime = AgentRuntime(cfg)
 
@@ -931,6 +1069,7 @@ def main(argv: list[str] | None = None) -> int:
 
         runtime.start()
         tray_proc = None
+        tray_exit_reported = False
         if ns.tray:
             import subprocess
 
@@ -940,12 +1079,16 @@ def main(argv: list[str] | None = None) -> int:
             tray_proc = subprocess.Popen(tray_cmd)
         try:
             while not runtime._stop_event.is_set():
-                if tray_proc is not None:
+                if tray_proc is not None and not tray_exit_reported:
                     rc = tray_proc.poll()
-                    if rc is not None and (ns.require_tray or rc != 0):
-                        log.error("Không duy trì được biểu tượng khay hệ thống (exit=%s) -> dừng Agent theo F5.", rc)
-                        runtime._stop_event.set()
-                        break
+                    if rc is not None:
+                        tray_exit_reported = True
+                        if ns.require_tray or rc != 0:
+                            log.error(
+                                "Mất biểu tượng khay hệ thống (exit=%s) -> tự tạm dừng giám sát & báo phụ huynh (chờ icon hiển thị lại).",
+                                rc,
+                            )
+                            runtime.handle_tray_heartbeat(visible=False, error=f"tray_exit_{rc}")
                 runtime._stop_event.wait(timeout=1.0)
         finally:
             if tray_proc is not None and tray_proc.poll() is None:

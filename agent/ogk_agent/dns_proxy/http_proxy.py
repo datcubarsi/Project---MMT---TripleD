@@ -73,6 +73,7 @@ class LocalHTTPProxy:
         self.port = int(port)
         self._lock = threading.RLock()
         self._blocked_paths: list[tuple[str, str]] = []
+        self._paused: bool = False
         self._on_blocked = on_blocked
         self._server: _ThreadingProxyServer | None = None
         self._thread: threading.Thread | None = None
@@ -103,8 +104,16 @@ class LocalHTTPProxy:
         with self._lock:
             self._blocked_paths = parsed
 
+    def set_paused(self, paused: bool) -> None:
+        with self._lock:
+            self._paused = bool(paused)
+
     def evaluate_url(self, host: str, path: str = "/") -> DomainDecision:
         """Đánh giá truy cập theo tên miền (qua BlocklistManager) và đường dẫn HTTP."""
+        with self._lock:
+            paused = self._paused
+        if paused:
+            return DomainDecision(action="allow", reason="paused", category="uncategorized")
         dom = normalize_domain(host)
         dom_dec = self.blocklist.evaluate(dom)
         if dom_dec.action == "block":

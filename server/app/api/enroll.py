@@ -126,6 +126,8 @@ def list_devices(user: User = Depends(require_role("parent")), db: Session = Dep
          "enrolled_at": d.enrolled_at.isoformat() + "Z",
          "last_seen_at": d.last_seen_at.isoformat() + "Z" if d.last_seen_at else None,
          "online": manager.is_online(d.id), "locked": d.locked, "used_today_sec": d.used_today_sec,
+         "tray_visible": bool(getattr(d, "tray_visible", True)),
+         "monitoring_paused_reason": getattr(d, "monitoring_paused_reason", None),
          "agent_version": d.agent_version, "clock_skew_sec": d.clock_skew_sec}
         for d in rows
     ]

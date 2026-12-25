@@ -217,15 +217,44 @@ class ServerClient:
         locked: bool,
         agent_version: str,
         agent_time: str,
+        tray_visible: bool | None = None,
+        monitoring_active: bool | None = None,
+        tray_reason: str | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "policy_version": max(0, int(policy_version)),
             "used_today_sec": max(0, min(86400, int(used_today_sec))),
             "locked": bool(locked),
             "agent_version": agent_version[:20],
             "agent_time": agent_time,
         }
+        if tray_visible is not None:
+            payload["tray_visible"] = bool(tray_visible)
+        if monitoring_active is not None:
+            payload["monitoring_active"] = bool(monitoring_active)
+        if tray_reason is not None:
+            payload["tray_reason"] = str(tray_reason)[:64]
         resp = self._authed_request("POST", "/heartbeat", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
+    def report_tray_status(
+        self,
+        *,
+        tray_visible: bool,
+        monitoring_active: bool,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Báo cáo trạng thái biểu tượng Tray & tạm dừng/khôi phục giám sát lên Backend API (F5)."""
+        resp = self._authed_request(
+            "POST",
+            "/devices/tray-status",
+            json={
+                "tray_visible": bool(tray_visible),
+                "monitoring_active": bool(monitoring_active),
+                "reason": reason[:64] if reason else None,
+            },
+        )
         resp.raise_for_status()
         return resp.json()
 

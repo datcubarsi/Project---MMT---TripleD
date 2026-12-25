@@ -32,6 +32,72 @@ class HeartbeatIn(BaseModel):
     locked: bool = False
     agent_version: str | None = Field(None, max_length=20)
     agent_time: datetime | None = None  # để đối chiếu lệch/chỉnh đồng hồ (M6)
+    tray_visible: bool | None = None
+    monitoring_active: bool | None = None
+    tray_reason: str | None = Field(None, max_length=64)
+
+
+class TrayStatusIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tray_visible: bool
+    monitoring_active: bool = True
+    reason: str | None = Field(None, max_length=64)
+
+
+def _apply_tray_status(
+    db: Session,
+    device: Device,
+    *,
+    tray_visible: bool,
+    monitoring_active: bool,
+    reason: str | None,
+    ip: str,
+) -> bool:
+    """Cập nhật trạng thái biểu tượng Tray & tự tạm dừng giám sát; ghi AuditLog báo phụ huynh khi thay đổi."""
+    new_visible = bool(tray_visible)
+    active = new_visible and bool(monitoring_active)
+    new_reason = None if active else ((reason or "tray_lost").strip()[:64] or "tray_lost")
+
+    old_visible = bool(getattr(device, "tray_visible", True))
+    old_reason = getattr(device, "monitoring_paused_reason", None)
+    if old_visible == new_visible and old_reason == new_reason:
+        return False
+
+    device.tray_visible = new_visible
+    device.monitoring_paused_reason = new_reason
+    if not active:
+        write_audit(
+            db,
+            action="device.tray_lost",
+            ip=ip,
+            actor_id=None,
+            target=f"child:{device.child_id}",
+            old={"tray_visible": old_visible, "monitoring_paused_reason": old_reason},
+            new={
+                "device_id": device.id,
+                "device_name": device.name,
+                "tray_visible": new_visible,
+                "monitoring_paused": True,
+                "reason": new_reason,
+            },
+        )
+    elif not old_visible or old_reason is not None:
+        write_audit(
+            db,
+            action="device.tray_restored",
+            ip=ip,
+            actor_id=None,
+            target=f"child:{device.child_id}",
+            old={"tray_visible": old_visible, "monitoring_paused_reason": old_reason},
+            new={
+                "device_id": device.id,
+                "device_name": device.name,
+                "tray_visible": True,
+                "monitoring_resumed": True,
+                "reason": (reason or "tray_restored").strip()[:64],
+            },
+        )
+    return True
 
 
 class CommandIn(BaseModel):
@@ -114,6 +180,15 @@ def heartbeat(
 
     child = db.get(Child, device.child_id)
     purge_before = child.data_purged_at.isoformat() + "Z" if (child and child.data_purged_at) else None
+    if body.tray_visible is not None:
+        _apply_tray_status(
+            db,
+            device,
+            tray_visible=body.tray_visible,
+            monitoring_active=True if body.monitoring_active is None else body.monitoring_active,
+            reason=body.tray_reason,
+            ip=client_ip(request),
+        )
     cmds = db.scalars(
         select(Command).where(
             Command.device_id == device.id, Command.status.in_(("pending", "delivered")),
@@ -131,11 +206,39 @@ def heartbeat(
         "policy_version": pol_check.valid_version,
         "policy_tampered": pol_check.tampered,
         "purge_before": purge_before,
+        "tray_visible": bool(getattr(device, "tray_visible", True)),
+        "monitoring_paused_reason": getattr(device, "monitoring_paused_reason", None),
         "commands": [command_message(c) for c in cmds],
     }
     if pol_check.tampered:
         resp_body["policy_tamper_alert"] = pol_check.to_alert_dict()
     return resp_body
+
+
+@router.post("/devices/tray-status")
+def update_tray_status(
+    body: TrayStatusIn,
+    request: Request,
+    device: Device = Depends(get_current_device),
+    db: Session = Depends(get_db),
+):
+    """Nhận báo cáo mất/khôi phục biểu tượng Tray từ Agent để tạm dừng/chạy lại giám sát & báo phụ huynh (F5)."""
+    device.last_seen_at = utcnow()
+    changed = _apply_tray_status(
+        db,
+        device,
+        tray_visible=body.tray_visible,
+        monitoring_active=body.monitoring_active,
+        reason=body.reason,
+        ip=client_ip(request),
+    )
+    db.commit()
+    return {
+        "device_id": device.id,
+        "tray_visible": bool(device.tray_visible),
+        "monitoring_paused_reason": device.monitoring_paused_reason,
+        "changed": changed,
+    }
 
 
 @router.post("/commands", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_csrf)])
