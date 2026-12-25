@@ -20,7 +20,7 @@
         <p class="text-xs text-rose-100 mt-1 leading-relaxed">
           {% if role == 'parent' %}
             Trường bị sửa: <strong>{{ alert.field_labels | join(', ') }}</strong>.
-            Hệ thống đang giữ nguyên bản hợp lệ gần nhất (v{{ alert.valid_version }}) và đã lưu toàn bộ chỉnh sửa không hợp lệ vào Nhật ký kiểm toán (Audit Log).
+            Hệ thống đang giữ nguyên bản hợp lệ gần nhất (v{{ alert.valid_version }}) và đã lưu toàn bộ chỉnh sửa không hợp lệ vào nhật ký kiểm toán.
           {% else %}
             Hệ thống đã chặn mọi thay đổi không hợp lệ và tiếp tục hiển thị đúng chính sách hợp lệ gần nhất (v{{ alert.valid_version }}).
           {% endif %}
@@ -62,7 +62,7 @@
         </h3>
         <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
           {% if role == 'parent' %}
-            Chữ ký số HMAC-SHA256 của bản ghi chính sách trong cơ sở dữ liệu không khớp. Hệ thống đã <strong>từ chối áp dụng mọi thay đổi này</strong>, giữ nguyên bản hợp lệ gần nhất và <strong>lưu toàn bộ chỉnh sửa không hợp lệ vào Audit Log</strong>.
+            Chữ ký số của bản ghi chính sách trong cơ sở dữ liệu không khớp. Hệ thống đã <strong>từ chối áp dụng mọi thay đổi này</strong>, giữ nguyên bản hợp lệ gần nhất và <strong>lưu toàn bộ chỉnh sửa không hợp lệ vào Audit Log</strong>.
           {% else %}
             Chính sách vừa bị chỉnh sửa trái phép nên chữ ký không hợp lệ. Hệ thống <strong>không hiển thị và không áp dụng</strong> thay đổi này — mọi quy tắc đang hiện trên màn hình là bản hợp lệ gần nhất từ Bố/Mẹ.
           {% endif %}

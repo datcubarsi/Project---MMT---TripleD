@@ -62,7 +62,7 @@
           <span class="tinted-rose px-2.5 py-1 rounded-lg text-[11px] font-bold">Đang khóa máy</span>
           {% endif %}
           {% if c.any_tray_lost %}
-          <span class="tinted-rose px-2.5 py-1 rounded-lg text-[11px] font-bold">Mất Tray · Tạm dừng giám sát</span>
+          <span class="tinted-rose px-2.5 py-1 rounded-lg text-[11px] font-bold">Tạm dừng giám sát</span>
           {% endif %}
           {% if c.pending_count > 0 %}
           <span class="tinted-rose px-2.5 py-1 rounded-lg text-[11px] font-bold">{{ c.pending_count }} yêu cầu chờ</span>
@@ -239,7 +239,7 @@
                   <span class="tinted-rose px-2 py-0.5 rounded-full text-[10px] font-bold">Đang khóa</span>
                   {% endif %}
                   {% if d.status == 'active' and (not d.tray_visible or d.monitoring_paused_reason) %}
-                  <span class="tinted-rose px-2 py-0.5 rounded-full text-[10px] font-bold">Mất Tray · Tạm dừng giám sát</span>
+                  <span class="tinted-rose px-2 py-0.5 rounded-full text-[10px] font-bold">Tạm dừng giám sát</span>
                   {% endif %}
                 </div>
                 <p class="text-[11px] text-slate-500 mt-1">
@@ -247,18 +247,18 @@
                 </p>
                 {% if d.status == 'active' and (not d.tray_visible or d.monitoring_paused_reason) %}
                 <p class="text-[11px] text-rose-600 font-bold mt-1">
-                  Agent đã tự tạm dừng giám sát vì mất icon/tín hiệu Tray ({{ d.monitoring_paused_reason or 'tray_lost' }}, không chạy ẩn). Chỉ chạy lại khi icon hiển thị trở lại.
+                  Agent đã tự tạm dừng giám sát vì mất tín hiệu, không chạy ẩn. Chỉ chạy lại khi tín hiệu trở lại.
                 </p>
                 {% endif %}
                 {% if d.clock_skew_sec|abs > 300 %}
                 <p class="text-[11px] text-rose-600 font-bold mt-1">
-                  Cảnh báo lệch đồng hồ: {{ d.clock_skew_sec }}s (F1/M6)
+                  Cảnh báo lệch đồng hồ: {{ d.clock_skew_sec }}s
                 </p>
                 {% endif %}
               </div>
               {% if d.status == 'active' %}
               <button type="button" data-device-id="{{ d.id }}" data-device-name="{{ d.name }}" onclick="revokeDevice(this.dataset.deviceId, this.dataset.deviceName)" class="text-xs font-semibold text-rose-600 hover:underline">
-                Thu hồi (Revoke)
+                Thu hồi
               </button>
               {% endif %}
             </div>
