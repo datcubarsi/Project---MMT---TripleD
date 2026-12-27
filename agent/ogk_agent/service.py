@@ -389,7 +389,7 @@ class AgentRuntime:
                 )
                 self.push_notification(
                     "Đã tạm dừng giám sát",
-                    "Mất biểu tượng khay OpenPact — hệ thống tự tạm dừng giám sát (không chạy ẩn) cho đến khi biểu tượng hiển thị trở lại.",
+                    "Mất biểu tượng khay OpenPact — hệ thống tự tạm dừng giám sát cho đến khi biểu tượng hiển thị trở lại.",
                     kind="tray_suspended",
                 )
             else:
@@ -500,7 +500,7 @@ class AgentRuntime:
         if reason == "blocked_domain":
             return "Tên miền nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
         if reason.startswith("category:"):
-            return f"Thuộc nhóm nội dung đang chặn ({reason.split(':', 1)[1]})", f"Phụ huynh & Chính sách nhóm {self.policy.age_label}"
+            return f"Chính sách nhóm {self.policy.age_label}"
         if reason.startswith("budget_exceeded:"):
             return f"Đã hết thời gian cho phép hôm nay ({reason.split(':', 1)[1]})", "Phụ huynh đặt ra quy tắc này"
         return reason, "Phụ huynh / OpenPact"
@@ -508,7 +508,7 @@ class AgentRuntime:
     @staticmethod
     def _describe_app_block(reason: str) -> tuple[str, str]:
         if reason == "blocked_app_sha256":
-            return "Ứng dụng nằm trong danh sách chặn (khớp chữ ký tệp SHA-256)", "Phụ huynh đặt ra quy tắc này"
+            return "Ứng dụng nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
         if reason == "blocked_app_name":
             return "Ứng dụng nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
         if reason == "not_in_allowlist":
