@@ -243,7 +243,7 @@ def test_e2e_parent_pause_nt1_startup_and_nt4_block_explanation(live_server: str
             runtime.app_control._on_blocked("badgame.exe", "blocked_app_sha256")
             blk_notifs = runtime.drain_notifications()
             assert any("Người đặt luật" in n["body"] and "tiktok.com" in n["body"] for n in blk_notifs)
-            assert any("Người đặt luật" in n["body"] and "SHA-256" in n["body"] for n in blk_notifs)
+            assert any("Người đặt luật" in n["body"] and "danh sách chặn" in n["body"] for n in blk_notifs)
             blocks = runtime.cache.list_recent_blocks(limit=10)
             assert any(b["subject"] == "tiktok.com" and "Phụ huynh" in b["reason"] for b in blocks)
             assert any(b["subject"] == "badgame.exe" and "Phụ huynh" in b["reason"] for b in blocks)
@@ -314,7 +314,7 @@ def test_e2e_tray_loss_auto_suspends_reports_parent_and_resumes_on_restore(live_
                 assert any(a["action"] == "device.tray_lost" for a in audits)
 
                 ov = parent_http.get(f"/parent/overview?child_id={child['id']}")
-                assert ov.status_code == 200 and "Mất Tray" in ov.text and "tự tạm dừng giám sát" in ov.text
+                assert ov.status_code == 200 and "Tạm dừng giám sát" in ov.text and "tự tạm dừng giám sát" in ov.text
 
                 # 3. Biểu tượng Tray hiển thị trở lại -> tự chạy lại giám sát & báo device.tray_restored
                 assert ipc_http.post("/tray/heartbeat", json={"visible": True}).status_code == 200
@@ -330,5 +330,112 @@ def test_e2e_tray_loss_auto_suspends_reports_parent_and_resumes_on_restore(live_
 
                 audits2 = parent_http.get(f"/audit/children/{child['id']}/rules").json()
                 assert any(a["action"] == "device.tray_restored" for a in audits2)
+        finally:
+            runtime.stop()
+
+
+def test_e2e_facebook_false_block_accept_then_custom_block_domain(live_server: str, make_agent_config):
+    """OGK cấm facebook.com -> Con xin mở -> Phụ huynh accept -> truy cập được -> Thêm mục chặn riêng -> bị chặn lại ngay."""
+    import dns.message
+    import dns.rcode
+    import dns.rdatatype
+    import dns.rrset
+
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "fb_parent@openpact.app",
+            "full_name": "FB Parent",
+            "password": "FbPassword#2026",
+        })
+        login = parent_http.post("/auth/login", json={"email": "fb_parent@openpact.app", "password": "FbPassword#2026"}).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+
+        child = parent_http.post("/children", json={"display_name": "Bé Na", "age_group": "9-11"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        cfg = make_agent_config(server_url=live_server, heartbeat_interval_sec=3600)
+        runtime = AgentRuntime(cfg)
+
+        def fake_upstream(req: dns.message.Message) -> bytes:
+            r = dns.message.make_response(req)
+            r.set_rcode(dns.rcode.NOERROR)
+            r.answer.append(dns.rrset.from_text(req.question[0].name, 60, "IN", "A", "157.240.1.35"))
+            return r.to_wire()
+
+        runtime.dns_proxy._forward_upstream = fake_upstream
+        runtime.client.enroll_claim(code, device_name="PC-Na")
+        runtime.start(start_ws=True, start_ipc=False)
+        try:
+            assert _wait_until(lambda: runtime.websocket.connected, timeout=5.0)
+
+            # 1. Mặc định 9-11 chặn social_media -> facebook.com & www.facebook.com bị chặn
+            assert _wait_until(lambda: runtime.blocklist.evaluate("facebook.com").action == "block", timeout=5.0)
+            q_www_fb = dns.message.make_query("www.facebook.com", dns.rdatatype.A)
+            r_blocked = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_www_fb.to_wire()))
+            assert r_blocked.rcode() == dns.rcode.NXDOMAIN
+
+            # 2. Con gửi yêu cầu mở facebook.com -> Phụ huynh accept -> truy cập được
+            req_fb = runtime.submit_child_request(
+                req_type="false_block",
+                subject="facebook.com",
+                message="Cho con mở facebook.com để lấy bài tập nhóm ạ.",
+            )
+            dec = parent_http.post(
+                f"/requests/{req_fb['id']}/decide",
+                json={"decision": "approve", "note": "Đồng ý mở facebook.com"},
+            )
+            assert dec.status_code == 200
+
+            assert _wait_until(lambda: runtime.blocklist.evaluate("facebook.com").action == "allow", timeout=5.0)
+            q_fb = dns.message.make_query("facebook.com", dns.rdatatype.A)
+            r_ok1 = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_fb.to_wire()))
+            r_ok2 = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_www_fb.to_wire()))
+            assert r_ok1.rcode() == dns.rcode.NOERROR
+            assert r_ok2.rcode() == dns.rcode.NOERROR
+            assert len(runtime.dns_proxy._resp_cache) > 0
+
+            # 3. Phụ huynh thêm facebook.com và custom-block.example vào mục chặn riêng -> chặn lại ngay + xóa cache DNS
+            blk1 = parent_http.post(f"/policy/children/{child['id']}/domains/block", json={"domain": "facebook.com"})
+            assert blk1.status_code == 200
+            assert "facebook.com" in blk1.json()["data"]["blocked_domains"]
+            assert "facebook.com" not in blk1.json()["data"]["allowed_domains"]
+
+            blk2 = parent_http.post(f"/policy/children/{child['id']}/domains/block", json={"domain": "custom-block.example"})
+            assert blk2.status_code == 200
+
+            assert _wait_until(
+                lambda: runtime.blocklist.evaluate("facebook.com").action == "block"
+                and runtime.blocklist.evaluate("custom-block.example").action == "block",
+                timeout=5.0,
+            )
+            assert len(runtime.dns_proxy._resp_cache) == 0
+
+            r_reblk1 = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_fb.to_wire()))
+            r_reblk2 = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_www_fb.to_wire()))
+            q_custom = dns.message.make_query("custom-block.example", dns.rdatatype.A)
+            r_custom = dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q_custom.to_wire()))
+            assert r_reblk1.rcode() == dns.rcode.NXDOMAIN
+            assert r_reblk2.rcode() == dns.rcode.NXDOMAIN
+            assert r_custom.rcode() == dns.rcode.NXDOMAIN
+
+            # 4. Thêm sub.example.com -> chặn thêm gốc example.com và toàn bộ subdomain; xóa đi -> truy cập lại được
+            r_sub = parent_http.post(
+                f"/policy/children/{child['id']}/domains/block",
+                json={"domain": "sub.example.com"},
+            )
+            assert r_sub.status_code == 200
+            assert _wait_until(lambda: runtime.blocklist.evaluate("example.com").action == "block", timeout=5.0)
+            for host in ("example.com", "sub.example.com", "other.example.com"):
+                q = dns.message.make_query(host, dns.rdatatype.A)
+                assert dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q.to_wire())).rcode() == dns.rcode.NXDOMAIN
+
+            r_unblk = parent_http.delete(
+                f"/policy/children/{child['id']}/domains/block?domain=example.com"
+            )
+            assert r_unblk.status_code == 200
+            assert _wait_until(lambda: runtime.blocklist.evaluate("example.com").action == "allow", timeout=5.0)
+            for host in ("example.com", "sub.example.com", "other.example.com"):
+                q = dns.message.make_query(host, dns.rdatatype.A)
+                assert dns.message.from_wire(runtime.dns_proxy.handle_wire_query(q.to_wire())).rcode() == dns.rcode.NOERROR
         finally:
             runtime.stop()

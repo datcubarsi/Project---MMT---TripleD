@@ -156,7 +156,7 @@ def test_app_blocked_shows_explanation_dialog_and_friendly_reason(monkeypatch, m
     from ogk_agent.tray_ui.block_dialog import explain_block_reason
 
     title_sha, detail_sha = explain_block_reason("blocked_app_sha256")
-    assert "SHA-256" in title_sha and "đổi tên" in detail_sha
+    assert "danh sách chặn" in title_sha and "đổi tên" in detail_sha
 
     title_budget, detail_budget = explain_block_reason("budget_exceeded:games")
     assert "Trò chơi" in title_budget and "hết thời gian" in detail_budget
@@ -181,6 +181,6 @@ def test_app_blocked_shows_explanation_dialog_and_friendly_reason(monkeypatch, m
         assert len(notifs) == 1
         assert notifs[0]["kind"] == "app_blocked"
         assert notifs[0]["dialog_shown"] is True
-        assert "SHA-256" in notifs[0]["body"]
+        assert "danh sách chặn" in notifs[0]["body"]
     finally:
         rt.stop()

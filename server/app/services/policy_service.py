@@ -207,6 +207,17 @@ def default_policy_data(age_group: str | None = None) -> dict:
     ).model_dump()
 
 
+_SECOND_LEVEL_SUFFIXES: frozenset[str] = frozenset({
+    "com.vn", "net.vn", "org.vn", "edu.vn", "gov.vn", "int.vn",
+    "ac.vn", "biz.vn", "info.vn", "name.vn", "pro.vn", "health.vn",
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "co.kr", "or.kr", "ne.kr",
+    "com.sg", "com.tw", "com.hk", "com.cn", "co.id", "com.my", "co.th", "com.ph", "com.br", "co.in",
+})
+
+
 def _covered(domain: str, parent: str) -> bool:
     return domain == parent or domain.endswith("." + parent)
 
@@ -214,6 +225,54 @@ def _covered(domain: str, parent: str) -> bool:
 def mandatory_conflicts(data: dict) -> list[str]:
     """Các tên miền bị đặt vào danh sách chặn nhưng thuộc danh sách miễn chặn vĩnh viễn."""
     return sorted(d for d in data.get("blocked_domains", []) for m in always_allowed_domains() if _covered(d, m))
+
+
+def normalize_domain_host(raw: str) -> str:
+    """Chuẩn hóa và kiểm tra định dạng tên miền (không chứa giao thức hay đường dẫn)."""
+    dom = (raw or "").strip().lower().rstrip(".")
+    if not _HOST.match(dom):
+        raise ValueError("Tên miền không hợp lệ (chỉ nhập hostname, VD: facebook.com, không gồm https://).")
+    return dom
+
+
+def extract_root_domain(domain: str) -> str:
+    """Trích tên miền gốc từ subdomain (VD: 'www.example.com' -> 'example.com', 'a.shop.com.vn' -> 'shop.com.vn')."""
+    dom = normalize_domain_host(domain)
+    parts = dom.split(".")
+    if len(parts) <= 2:
+        return dom
+    if ".".join(parts[-2:]) in _SECOND_LEVEL_SUFFIXES and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def expand_blocked_domains(domains: list[str], *, include_root: bool = True) -> list[str]:
+    """Chuẩn hóa danh sách chặn và tự bổ sung tên miền gốc để chặn trọn bộ domain gốc lẫn mọi subdomain."""
+    out: set[str] = set()
+    for raw in domains:
+        if not raw or not str(raw).strip():
+            continue
+        dom = normalize_domain_host(str(raw))
+        out.add(dom)
+        if include_root:
+            out.add(extract_root_domain(dom))
+    return sorted(out)
+
+
+def reconcile_domain_lists(data: dict[str, Any], *, prefer: Literal["block", "allow"] = "block") -> dict[str, Any]:
+    """Loại bỏ xung đột giữa `blocked_domains` và `allowed_domains` theo mức ưu tiên chỉ định."""
+    out = dict(data)
+    blocked = sorted({(d or "").strip().lower().rstrip(".") for d in (out.get("blocked_domains") or []) if d and d.strip()})
+    allowed = sorted({(d or "").strip().lower().rstrip(".") for d in (out.get("allowed_domains") or []) if d and d.strip()})
+    if prefer == "block":
+        # Khi thêm vào mục chặn riêng: gỡ chính tên miền đó và các subdomain nằm trong nó khỏi danh sách cho phép
+        allowed = [a for a in allowed if not any(_covered(a, b) for b in blocked)]
+    else:
+        # Khi phụ huynh mở khóa / duyệt false_block: gỡ chính tên miền đó và subdomain của nó khỏi mục chặn riêng
+        blocked = [b for b in blocked if not any(_covered(b, a) for a in allowed)]
+    out["blocked_domains"] = blocked
+    out["allowed_domains"] = allowed
+    return out
 
 
 def effective_data(data: dict) -> dict:

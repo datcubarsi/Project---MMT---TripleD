@@ -28,8 +28,17 @@ def test_dashboard_auth_and_parent_pages_render_cleanly(parent_client: TestClien
         assert css_res.status_code == 200
 
     child = parent_client.post("/children", json={"display_name": "Minh Khôi"}).json()
+    ov_res = parent_client.get("/parent/overview")
+    assert ov_res.status_code == 200
+    assert "OpenGuard Kids" in ov_res.text
+    # Cả nút con trên thanh family bar lẫn thẻ con dưới "Nhịp số gia đình hôm nay" cùng trỏ về 1 chỗ
+    target_href = f'/parent/overview?child_id={child["id"]}'
+    assert f'href="{target_href}"' in ov_res.text
+    assert f'data-family-child-link="{child["id"]}"' in ov_res.text
+    assert f'data-child-card-link="{child["id"]}"' in ov_res.text
+
     for path in (
-        "/parent/overview",
+        target_href,
         f"/parent/rules?child_id={child['id']}",
         f"/parent/reports?child_id={child['id']}",
         f"/parent/pact?child_id={child['id']}",
@@ -37,6 +46,8 @@ def test_dashboard_auth_and_parent_pages_render_cleanly(parent_client: TestClien
         res = parent_client.get(path)
         assert res.status_code == 200, f"{path} returned {res.status_code}"
         assert "OpenGuard Kids" in res.text
+        if path == target_href:
+            assert "Thiết bị đã ghép nối" in res.text
 
 
 def test_dashboard_child_view_pages_and_web_request_validation(parent_client: TestClient):

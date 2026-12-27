@@ -26,15 +26,19 @@
     {% for c in family.children %}
     {% set pct = ((c.used_today_sec / (c.daily_limit_min * 60)) * 100) | round | int if c.daily_limit_min > 0 else 0 %}
     {% set pct = 100 if pct > 100 else pct %}
-    <div class="pro-card rounded-3xl p-6 flex flex-col justify-between">
+    <div class="pro-card rounded-3xl p-6 flex flex-col justify-between group cursor-pointer">
+      <a href="/parent/overview?child_id={{ c.id }}"
+         data-child-card-link="{{ c.id }}"
+         aria-label="Mở hồ sơ {{ c.name }}"
+         class="absolute inset-0 z-10 rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></a>
       <div>
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-center gap-3">
-            <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white font-extrabold flex items-center justify-center shadow-sm">
+            <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white font-extrabold flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
               {{ c.initials }}
             </div>
             <div>
-              <h2 class="text-base font-extrabold text-slate-900">{{ c.name }}</h2>
+              <h2 class="text-base font-extrabold text-slate-900 group-hover:underline">{{ c.name }}</h2>
               <p class="text-xs text-slate-500">{{ c.age_label }} · {{ c.active_device_count }} thiết bị</p>
             </div>
           </div>
@@ -71,10 +75,10 @@
       </div>
 
       <div class="mt-5 pt-4 border-t border-slate-200/70 flex items-center justify-between">
-        <a href="/parent/overview?child_id={{ c.id }}" class="text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1">
-          Thiết bị & Lệnh <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+        <a href="/parent/overview?child_id={{ c.id }}" class="relative z-20 text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1">
+          Thiết bị & Lệnh <i data-lucide="arrow-right" class="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"></i>
         </a>
-        <div class="flex items-center gap-3">
+        <div class="relative z-20 flex items-center gap-3">
           <a href="/parent/rules?child_id={{ c.id }}" class="text-xs font-semibold text-slate-500 hover:text-slate-900">Quy tắc</a>
           <a href="/parent/reports?child_id={{ c.id }}" class="text-xs font-semibold text-slate-500 hover:text-slate-900">Báo cáo</a>
         </div>

@@ -19,7 +19,9 @@ from app.security.deps import client_ip, require_csrf, require_role
 from app.security.devices_auth import get_current_device
 from app.security.ownership import child_for_reader, child_for_parent
 from app.services.audit import write_audit
-from app.services.policy_service import apply_policy, get_or_create_policy, verify_and_audit_policy
+from app.services.policy_service import (
+    apply_policy, get_or_create_policy, reconcile_domain_lists, verify_and_audit_policy,
+)
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
@@ -111,8 +113,10 @@ def decide(request_id: str, body: DecisionIn, request: Request, user: User = Dep
             pol_cur = get_or_create_policy(db, child.id)
             check = verify_and_audit_policy(db, pol_cur, ip=client_ip(request), actor_id=user.id, source="api.requests.decide")
             data = dict(check.valid_data)
-            data["blocked_domains"] = [d for d in data["blocked_domains"] if d != req.subject]
-            data["allowed_domains"] = sorted(set(data["allowed_domains"]) | {req.subject})
+            subj = (req.subject or "").strip().lower().rstrip(".")
+            if subj:
+                data["allowed_domains"] = sorted(set(data.get("allowed_domains") or []) | {subj})
+            data = reconcile_domain_lists(data, prefer="allow")
             old, pol = apply_policy(db, child.id, data, user.id, ip=client_ip(request), source="api.requests.decide")
             write_audit(db, action="policy.update", ip=client_ip(request), actor_id=user.id,
                         target=f"child:{child.id}", old=old, new=data)

@@ -310,13 +310,33 @@ def test_dns_proxy_parent_pause_and_verify_reapply_dns(monkeypatch):
 
 
 def test_dns_bypass_guard_blocks_8888_firewall_and_watchdog_recovery(monkeypatch):
-    """Nghiệm thu F2 (NÊN CÓ): đổi DNS sang 8.8.8.8 -> Firewall chặn cổng 53/853/DoH & Watchdog tự ép lại 127.0.0.1."""
+    """Nghiệm thu F2 (NÊN CÓ): WFP ưu tiên Permit Loopback (15) > Permit Agent port 53 (14) > Block 53/853/DoH (10) + Watchdog."""
     from ogk_agent.dns_proxy import dns_guard as guard_mod
     from ogk_agent.dns_proxy.dns_guard import BrowserDoHPolicyHelper, DNSBypassGuard
+    from ogk_agent.dns_proxy.wfp_guard import build_dns_guard_specs
 
     monkeypatch.setattr(guard_mod.os, "name", "nt")
     ps_calls: list[str] = []
     tamper_events: list[tuple[str, list[str]]] = []
+    wfp_events: list[tuple[str, object]] = []
+
+    class StubWFP:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def apply(self, exes, *, include_ipv6=True, doh_bootstrap_ips=(), block_dot_and_doh=True):
+            specs = build_dns_guard_specs(
+                exes,
+                include_ipv6=include_ipv6,
+                doh_bootstrap_ips=doh_bootstrap_ips,
+                block_dot_and_doh=block_dot_and_doh,
+            )
+            wfp_events.append(("apply", specs))
+            return specs
+
+        def close(self) -> None:
+            self.closed = True
+            wfp_events.append(("close", None))
 
     guard = DNSBypassGuard(
         proxy_ip="127.0.0.1",
@@ -324,6 +344,7 @@ def test_dns_bypass_guard_blocks_8888_firewall_and_watchdog_recovery(monkeypatch
         include_ipv6=True,
         agent_executable=r"C:\Python\python.exe",
         on_dns_tamper=lambda name, rogues: tamper_events.append((name, rogues)),
+        wfp_factory=StubWFP,
     )
 
     def fake_ps(script: str) -> str:
@@ -334,12 +355,22 @@ def test_dns_bypass_guard_blocks_8888_firewall_and_watchdog_recovery(monkeypatch
 
     monkeypatch.setattr(guard, "_run_ps", fake_ps)
 
-    # 1. Firewall rules: cho phép riêng OGK Agent, chặn outbound UDP/TCP 53, DoT 853 và DoH bootstrap IPs 443
+    # 1. WFP rules: dọn rule Defender cũ + trọng số Permit Agent (14) > Block port 53/853/DoH (10)
     assert guard.apply_firewall_rules() is True
-    assert any("Allow-Agent-UDP53" in c and "python.exe" in c for c in ps_calls)
-    assert any("Block-Outbound-UDP53" in c and "-RemotePort 53" in c for c in ps_calls)
-    assert any("Block-Outbound-DoT853" in c and "-RemotePort 853" in c for c in ps_calls)
-    assert any("Block-Outbound-DoH-TCP443" in c and "'8.8.8.8'" in c and "'1.1.1.1'" in c for c in ps_calls)
+    assert any("Remove-NetFirewallRule" in c for c in ps_calls)
+    applied_specs = next(val for ev, val in wfp_events if ev == "apply")
+    loopback_permits = [s for s in applied_specs if s.action == "permit" and ("flags", "IS_LOOPBACK") in s.conditions]
+    agent_permits = [s for s in applied_specs if s.action == "permit" and ("remote_port", "53") in s.conditions]
+    port53_blocks = [s for s in applied_specs if s.action == "block" and ("remote_port", "53") in s.conditions]
+    dot853_blocks = [s for s in applied_specs if s.action == "block" and ("remote_port", "853") in s.conditions]
+    doh443_blocks = [s for s in applied_specs if s.action == "block" and ("remote_port", "443") in s.conditions]
+
+    assert loopback_permits and all(s.weight == 15 for s in loopback_permits)
+    assert agent_permits and all(s.weight == 14 for s in agent_permits)
+    assert any(r"C:\Python\python.exe" in v for s in agent_permits for k, v in s.conditions if k == "app_id")
+    assert port53_blocks and all(s.weight == 10 for s in port53_blocks)
+    assert dot853_blocks and all(s.weight == 10 for s in dot853_blocks)
+    assert any(("remote_addr", "8.8.8.8") in s.conditions for s in doh443_blocks)
 
     # 2. Watchdog phát hiện trẻ đổi DNS sang 8.8.8.8 -> lập tức ép về 127.0.0.1 + Clear-DnsClientCache + báo tamper
     ps_calls.clear()
@@ -349,10 +380,9 @@ def test_dns_bypass_guard_blocks_8888_firewall_and_watchdog_recovery(monkeypatch
     assert any("Set-DnsClientServerAddress -InterfaceIndex 7 -ServerAddresses ('127.0.0.1')" in c for c in ps_calls)
     assert "Clear-DnsClientCache" in ps_calls
 
-    # 3. Gỡ sạch firewall rules khi dừng Agent
-    ps_calls.clear()
+    # 3. Gỡ sạch bộ lọc WFP khi dừng Agent
     guard.remove_firewall_rules()
-    assert any("Remove-NetFirewallRule" in c for c in ps_calls)
+    assert any(ev == "close" for ev, _ in wfp_events)
 
     # 4. Khuyến nghị & áp dụng chính sách trình duyệt tắt DoH (Chrome / Edge / Firefox)
     recs = BrowserDoHPolicyHelper.get_recommendations()

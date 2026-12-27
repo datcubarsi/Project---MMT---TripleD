@@ -29,6 +29,7 @@ import dns.rdatatype
 from ogk_agent.dns_proxy.blocklist import BlocklistManager, DomainDecision, normalize_domain
 from ogk_agent.dns_proxy.dns_guard import DNSBypassGuard
 from ogk_agent.dns_proxy.safesearch import SafeSearchEnforcer
+from ogk_agent.dns_proxy.wfp_guard import WFPFirewallSession, resolve_agent_executables
 
 log = logging.getLogger("ogk_agent.dns_proxy")
 
@@ -149,20 +150,16 @@ class WindowsDNSConfigurator:
         return reapplied
 
     def _apply_dns_firewall(self) -> bool:
-        """Chặn DNS outbound port 53 ngoài loopback (chỉ cho phép Python/OGK Proxy gửi lên upstream)."""
+        """Chặn DNS outbound port 53 ngoài loopback bằng WFP (Permit OGK Agent > Block port 53)."""
         if os.name != "nt":
             return False
         try:
-            exe = sys.executable.replace("'", "''")
             self._remove_dns_firewall()
-            self._run_ps(
-                f"New-NetFirewallRule -DisplayName '{self._FW_ALLOW_RULE}' -Direction Outbound -Action Allow "
-                f"-Protocol UDP -RemotePort 53 -Program '{exe}' | Out-Null; "
-                f"New-NetFirewallRule -DisplayName '{self._FW_BLOCK_RULE}' -Direction Outbound -Action Block "
-                f"-Protocol UDP -RemotePort 53 | Out-Null"
-            )
+            wfp = WFPFirewallSession()
+            wfp.apply(resolve_agent_executables(), include_ipv6=True, block_dot_and_doh=False)
+            self._wfp_session = wfp
             self._fw_applied = True
-            log.info("Đã bật quy tắc Firewall khóa DNS port 53 ngoài OGK Proxy.")
+            log.info("Đã bật bộ lọc WFP khóa DNS port 53 ngoài OGK Proxy.")
             return True
         except Exception as exc:
             log.warning("Chưa bật được Firewall khóa port 53 (cần quyền Admin): %s", exc)
@@ -171,6 +168,13 @@ class WindowsDNSConfigurator:
     def _remove_dns_firewall(self) -> None:
         if os.name != "nt":
             return
+        wfp = getattr(self, "_wfp_session", None)
+        if wfp is not None:
+            try:
+                wfp.close()
+            except Exception:
+                pass
+            self._wfp_session = None
         try:
             self._run_ps(
                 f"Remove-NetFirewallRule -DisplayName '{self._FW_BLOCK_RULE}','{self._FW_ALLOW_RULE}' -ErrorAction SilentlyContinue"
@@ -261,7 +265,9 @@ class LocalDNSProxy:
         self._query_log_cooldown = query_log_cooldown_sec
         self._paused: bool = False
 
-        self._sys_dns = WindowsDNSConfigurator(proxy_ip=host, lock_firewall=lock_system_dns) if configure_system_dns else None
+        # Tránh cài trùng 2 phiên WFP khi DNSBypassGuard đã bật sẵn
+        sys_lock = bool(lock_system_dns and not enforce_dns_guard)
+        self._sys_dns = WindowsDNSConfigurator(proxy_ip=host, lock_firewall=sys_lock) if configure_system_dns else None
         self._dns_guard = (
             DNSBypassGuard(proxy_ip=host, on_dns_tamper=on_dns_tamper)
             if (configure_system_dns and enforce_dns_guard)
@@ -279,10 +285,17 @@ class LocalDNSProxy:
         # domain -> last_logged_monotonic (chống ghi log domain_query trùng quá dày)
         self._last_logged: dict[str, float] = {}
 
+    def clear_cache(self, *, flush_system: bool = True) -> None:
+        """Xóa cache phản hồi DNS cục bộ (và xóa cache DNS Windows chạy nền nếu đang cấu hình)."""
+        with self._cache_lock:
+            self._resp_cache.clear()
+        if flush_system and self._sys_dns is not None and self._sys_dns._applied:
+            threading.Thread(target=self._sys_dns.flush_cache, name="ogk-dns-flush", daemon=True).start()
+
     def set_paused(self, paused: bool) -> None:
         with self._cache_lock:
             self._paused = bool(paused)
-            self._resp_cache.clear()
+        self.clear_cache()
 
     def verify_system_dns(self) -> bool:
         if self._sys_dns is not None and self.port == 53:

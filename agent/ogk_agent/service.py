@@ -446,6 +446,7 @@ class AgentRuntime:
 
     def _on_policy_updated(self, data: dict[str, Any], version: int) -> None:
         self.blocklist.update_policy(data)
+        self.dns_proxy.clear_cache()
         self.app_control.update_policy(data)
         self._sync_pause_enforcers()
         log.info("Đã phân phối chính sách version=%d xuống DNS Proxy & App Control.", version)
@@ -500,7 +501,7 @@ class AgentRuntime:
         if reason == "blocked_domain":
             return "Tên miền nằm trong danh sách chặn", "Phụ huynh đặt ra quy tắc này"
         if reason.startswith("category:"):
-            return f"Chính sách nhóm {self.policy.age_label}"
+            return "Thuộc nhóm nội dung đang chặn", f"Phụ huynh · Chính sách nhóm {self.policy.age_label}"
         if reason.startswith("budget_exceeded:"):
             return f"Đã hết thời gian cho phép hôm nay ({reason.split(':', 1)[1]})", "Phụ huynh đặt ra quy tắc này"
         return reason, "Phụ huynh / OpenPact"

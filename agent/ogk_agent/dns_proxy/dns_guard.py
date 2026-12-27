@@ -21,7 +21,9 @@ import os
 import subprocess
 import sys
 import threading
-from typing import Callable
+from typing import Any, Callable
+
+from ogk_agent.dns_proxy.wfp_guard import WFPFirewallSession, resolve_agent_executables
 
 log = logging.getLogger("ogk_agent.dns_guard")
 
@@ -122,6 +124,7 @@ class DNSBypassGuard:
         agent_executable: str | None = None,
         watchdog_interval_sec: float = 5.0,
         on_dns_tamper: Callable[[str, list[str]], None] | None = None,
+        wfp_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.proxy_ip = proxy_ip
         self.proxy_ipv6 = proxy_ipv6
@@ -129,7 +132,9 @@ class DNSBypassGuard:
         self.agent_executable = agent_executable or sys.executable
         self.watchdog_interval_sec = max(1.0, float(watchdog_interval_sec))
         self._on_dns_tamper = on_dns_tamper
+        self._wfp_factory = wfp_factory or WFPFirewallSession
 
+        self._wfp: Any | None = None
         self._firewall_applied = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -146,73 +151,58 @@ class DNSBypassGuard:
             raise RuntimeError(proc.stderr.strip() or f"PowerShell exit {proc.returncode}")
         return proc.stdout.strip()
 
+    def _cleanup_legacy_ps_rules(self) -> None:
+        """Gỡ bỏ các rule Windows Defender Firewall cũ (`Block` từng chặn nhầm `python.exe` trên port 53)."""
+        try:
+            self._run_ps(
+                f"Get-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}*','OGKAgent-Block-External-DNS','OGKAgent-Allow-Proxy-DNS' "
+                "-ErrorAction SilentlyContinue | Remove-NetFirewallRule"
+            )
+        except Exception:
+            pass
 
     def apply_firewall_rules(self) -> bool:
-        """Tạo quy tắc Windows Firewall chặn DNS đi thẳng ra 8.8.8.8:53, DoT:853 và IP bootstrap DoH:443."""
+        """Cài bộ lọc WFP (Permit loopback & OGK Agent > Block 53/853/DoH) để không tự chặn upstream."""
         if os.name != "nt":
             return False
-        exe_escaped = self.agent_executable.replace("'", "''")
-        doh_ips_ps = ",".join(f"'{ip}'" for ip in DOH_BOOTSTRAP_IPS)
-        scripts = [
-            # Xóa rule cũ nếu còn sót từ phiên trước
-            f"Get-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule",
-            # 1. Cho phép chính tiến trình OGK Agent gửi truy vấn DNS UDP/TCP 53 lên upstream
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Allow-Agent-UDP53' "
-                f"-Direction Outbound -Action Allow -Protocol UDP -RemotePort 53 -Program '{exe_escaped}' | Out-Null"
-            ),
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Allow-Agent-TCP53' "
-                f"-Direction Outbound -Action Allow -Protocol TCP -RemotePort 53 -Program '{exe_escaped}' | Out-Null"
-            ),
-            # 2. Chặn toàn bộ truy vấn DNS cổng 53 ra ngoài (loại trừ loopback 127.0.0.1 & ::1)
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Block-Outbound-UDP53' "
-                "-Direction Outbound -Action Block -Protocol UDP -RemotePort 53 "
-                "-RemoteAddress 0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255 | Out-Null"
-            ),
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Block-Outbound-TCP53' "
-                "-Direction Outbound -Action Block -Protocol TCP -RemotePort 53 "
-                "-RemoteAddress 0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255 | Out-Null"
-            ),
-            # 3. Chặn DNS-over-TLS (cổng TCP 853)
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Block-Outbound-DoT853' "
-                "-Direction Outbound -Action Block -Protocol TCP -RemotePort 853 | Out-Null"
-            ),
-            # 4. Chặn IP bootstrap DoH phổ biến (TCP & UDP/QUIC cổng 443 tới 8.8.8.8, 1.1.1.1, 9.9.9.9...)
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Block-Outbound-DoH-TCP443' "
-                f"-Direction Outbound -Action Block -Protocol TCP -RemotePort 443 -RemoteAddress @({doh_ips_ps}) | Out-Null"
-            ),
-            (
-                f"New-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}Block-Outbound-DoH-UDP443' "
-                f"-Direction Outbound -Action Block -Protocol UDP -RemotePort 443 -RemoteAddress @({doh_ips_ps}) | Out-Null"
-            ),
-        ]
+        self._cleanup_legacy_ps_rules()
         try:
-            for sc in scripts:
-                self._run_ps(sc)
+            if self._wfp is not None:
+                self._wfp.close()
+                self._wfp = None
+            exes = resolve_agent_executables((self.agent_executable,))
+            wfp = self._wfp_factory()
+            wfp.apply(
+                exes,
+                include_ipv6=self.include_ipv6,
+                doh_bootstrap_ips=DOH_BOOTSTRAP_IPS,
+                block_dot_and_doh=True,
+            )
+            self._wfp = wfp
             self._firewall_applied = True
-            log.info("Đã kích hoạt quy tắc Windows Firewall chống vượt lọc DNS (53/853/DoH bootstrap).")
+            log.info(
+                "Đã kích hoạt bộ lọc WFP DNSGuard (cho phép loopback & %s; chặn bypass 53/853/DoH).",
+                exes[0] if exes else self.agent_executable,
+            )
             return True
         except Exception as exc:
-            log.warning("Không áp dụng được Windows Firewall DNSGuard (cần quyền Admin): %s", exc)
+            log.warning("Không áp dụng được bộ lọc WFP DNSGuard (cần quyền Admin): %s", exc)
             return False
 
     def remove_firewall_rules(self) -> None:
-        """Gỡ toàn bộ quy tắc Windows Firewall do DNSBypassGuard tạo khi Agent dừng."""
-        if os.name != "nt" or not self._firewall_applied:
+        """Gỡ toàn bộ bộ lọc WFP / Firewall do DNSBypassGuard tạo khi Agent dừng."""
+        if os.name != "nt":
             return
-        try:
-            self._run_ps(
-                f"Get-NetFirewallRule -DisplayName '{FIREWALL_RULE_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"
-            )
-            self._firewall_applied = False
-            log.info("Đã gỡ quy tắc Windows Firewall DNSGuard.")
-        except Exception as exc:
-            log.warning("Không gỡ được quy tắc Firewall DNSGuard: %s", exc)
+        if self._wfp is not None:
+            try:
+                self._wfp.close()
+                log.info("Đã gỡ bộ lọc WFP DNSGuard.")
+            except Exception as exc:
+                log.warning("Không gỡ được bộ lọc WFP DNSGuard: %s", exc)
+            self._wfp = None
+        if self._firewall_applied:
+            self._cleanup_legacy_ps_rules()
+        self._firewall_applied = False
 
 
 

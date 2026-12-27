@@ -101,6 +101,7 @@ class BlocklistManager:
         self._csv_always_allow: set[str] = set()
         self._doh_domains: set[str] = set(DEFAULT_DOH_ENDPOINTS)
 
+        self._custom_allowed_domains: set[str] = set()
         self._allowed_domains: set[str] = set(MANDATORY_ALWAYS_ALLOWED)
         self._blocked_domains: set[str] = set()
         self._blocked_categories: set[str] = {"social_media", "inappropriate"}
@@ -155,6 +156,7 @@ class BlocklistManager:
         blocked_cats = {str(c).strip() for c in policy_data.get("blocked_categories", []) if str(c).strip()}
 
         with self._lock:
+            self._custom_allowed_domains = allowed
             self._allowed_domains = set(MANDATORY_ALWAYS_ALLOWED) | self._csv_always_allow | allowed
             self._blocked_domains = blocked
             self._blocked_categories = blocked_cats
@@ -181,10 +183,7 @@ class BlocklistManager:
         return "uncategorized"
 
     def _matches_any(self, domain: str, rule_set: set[str]) -> bool:
-        for suffix in _iter_domain_suffixes(domain):
-            if suffix in rule_set:
-                return True
-        return False
+        return any(suffix in rule_set for suffix in _iter_domain_suffixes(domain))
 
     def evaluate(self, domain: str) -> DomainDecision:
         """Đánh giá một tên miền và trả về quyết định cho phép hay chặn kèm lý do cụ thể."""
@@ -199,17 +198,17 @@ class BlocklistManager:
             if self._matches_any(dom, set(MANDATORY_ALWAYS_ALLOWED) | self._csv_always_allow):
                 return DomainDecision(action="allow", reason="mandatory_allow", category=category)
 
-            # 2. Danh sách cho phép của phụ huynh (kể cả trang vừa được duyệt false_block)
-            if self._matches_any(dom, self._allowed_domains):
-                return DomainDecision(action="allow", reason="allowed_domain", category=category)
-
-            # 3. Chặn DoH endpoints & canary domain để ngăn trình duyệt vượt lọc DNS
+            # 2. Chặn DoH endpoints & canary domain để ngăn trình duyệt vượt lọc DNS
             if self._block_doh and self._matches_any(dom, self._doh_domains):
                 return DomainDecision(action="block", reason="doh_bypass", category="uncategorized")
 
-            # 4. Danh sách chặn đích danh
+            # 3. Danh sách chặn riêng (khớp cả domain gốc lẫn mọi subdomain, luôn thắng ngoại lệ allowed_domains)
             if self._matches_any(dom, self._blocked_domains):
                 return DomainDecision(action="block", reason="blocked_domain", category=category)
+
+            # 4. Ngoại lệ cho phép của phụ huynh (kể cả trang từng bị chặn theo danh mục nhưng đã duyệt false_block)
+            if self._matches_any(dom, self._custom_allowed_domains):
+                return DomainDecision(action="allow", reason="allowed_domain", category=category)
 
             # 5. Danh mục bị chặn bởi policy
             if category in self._blocked_categories:

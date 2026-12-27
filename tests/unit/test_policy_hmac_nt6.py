@@ -210,3 +210,136 @@ def test_age_group_web_app_schedule_differentiation(tmp_path):
         assert [a["name"] for a in enf.data["apps"]] == ["steam.exe"]
     finally:
         cache.close()
+
+
+def test_domain_block_and_allow_api_reconciles_conflicts_and_protects_nt6(parent_client: TestClient):
+    """API /domains/allow & /domains/block + PUT /policy đồng bộ danh sách chặn/cho phép và giữ NT6."""
+    child = parent_client.post("/children", json={"display_name": "Bé Minh", "age_group": "9-11"}).json()
+    cid = child["id"]
+
+    # 1. Mở chặn facebook.com (sau khi từng bị nhóm social_media chặn)
+    res_allow = parent_client.post(f"/policy/children/{cid}/domains/allow", json={"domain": "Facebook.com."})
+    assert res_allow.status_code == 200
+    body_allow = res_allow.json()
+    assert body_allow["domain"] == "facebook.com"
+    assert "facebook.com" in body_allow["data"]["allowed_domains"]
+    assert "facebook.com" not in body_allow["data"]["blocked_domains"]
+
+    # 2. Thêm facebook.com và tên miền riêng custom-evil.example vào mục chặn riêng -> tự gỡ khỏi allowed_domains
+    res_blk_fb = parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "facebook.com"})
+    assert res_blk_fb.status_code == 200
+    body_blk_fb = res_blk_fb.json()
+    assert "facebook.com" in body_blk_fb["data"]["blocked_domains"]
+    assert "facebook.com" not in body_blk_fb["data"]["allowed_domains"]
+
+    res_blk_custom = parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "custom-evil.example"})
+    assert res_blk_custom.status_code == 200
+    assert "custom-evil.example" in res_blk_custom.json()["data"]["blocked_domains"]
+
+    # 3. PUT /policy gửi trùng tên miền ở cả 2 ô -> ưu tiên giữ trong blocked_domains
+    res_put = parent_client.put(
+        f"/policy/children/{cid}",
+        json={"allowed_domains": ["facebook.com", "scratch.mit.edu"], "blocked_domains": ["facebook.com"]},
+    )
+    assert res_put.status_code == 200
+    put_data = res_put.json()["data"]
+    assert "facebook.com" in put_data["blocked_domains"]
+    assert "facebook.com" not in put_data["allowed_domains"]
+    assert "scratch.mit.edu" in put_data["allowed_domains"]
+
+    # 4. Từ chối URL không hợp lệ & tên miền miễn chặn NT6 với 422
+    assert parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "https://facebook.com/a"}).status_code == 422
+    assert parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "tongdai111.vn"}).status_code == 422
+    assert parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "sub.moet.gov.vn"}).status_code == 422
+
+
+def test_blocklist_specificity_custom_block_vs_allowed_subdomain():
+    """Blocklist ưu tiên quy tắc cụ thể hơn (gaming.facebook.com chặn dù facebook.com mở) và chặn khi trùng."""
+    bl = BlocklistManager()
+    bl.update_policy(
+        {
+            "blocked_categories": ["social_media"],
+            "allowed_domains": ["facebook.com"],
+            "blocked_domains": ["gaming.facebook.com"],
+        }
+    )
+    assert bl.evaluate("facebook.com").action == "allow"
+    assert bl.evaluate("www.facebook.com").action == "allow"
+    d_gaming = bl.evaluate("gaming.facebook.com")
+    assert d_gaming.action == "block" and d_gaming.reason == "blocked_domain"
+
+    # Nếu cùng cấp tên miền xuất hiện ở cả hai danh sách -> chặn riêng được ưu tiên (trừ NT6)
+    bl.update_policy(
+        {
+            "allowed_domains": ["example.test", "tongdai111.vn"],
+            "blocked_domains": ["example.test", "tongdai111.vn"],
+        }
+    )
+    assert bl.evaluate("example.test").action == "block"
+    assert bl.evaluate("tongdai111.vn").action == "allow"
+
+    # Case từ UI: Ngoại lệ có www.facebook.com nhưng Tên miền chặn riêng có facebook.com -> chặn trọn bộ
+    bl.update_policy(
+        {
+            "blocked_categories": [],
+            "allowed_domains": ["www.facebook.com"],
+            "blocked_domains": ["facebook.com"],
+        }
+    )
+    assert bl.evaluate("facebook.com").action == "block"
+    assert bl.evaluate("www.facebook.com").action == "block"
+    assert bl.evaluate("m.facebook.com").action == "block"
+
+
+def test_add_delete_block_domain_api_includes_root_and_subdomains(parent_client: TestClient):
+    """API thêm/xóa domain chặn: thêm subdomain tự chặn thêm domain gốc, xóa gỡ sạch và bảo vệ NT6 (.edu.vn/.vn)."""
+    child = parent_client.post("/children", json={"display_name": "Bé Danh", "age_group": "9-11"}).json()
+    cid = child["id"]
+
+    # 1. Thêm subdomain www.example.com -> tự chặn thêm domain gốc example.com và xóa mọi ngoại lệ thuộc nó
+    parent_client.post(f"/policy/children/{cid}/domains/allow", json={"domain": "api.example.com"})
+    r_add = parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "www.example.com"})
+    assert r_add.status_code == 200
+    body_add = r_add.json()
+    assert body_add["root_domain"] == "example.com"
+    assert {"example.com", "www.example.com"}.issubset(set(body_add["data"]["blocked_domains"]))
+    assert "api.example.com" not in body_add["data"]["allowed_domains"]
+
+    # Kiểm tra GET /domains
+    r_get = parent_client.get(f"/policy/children/{cid}/domains")
+    assert r_get.status_code == 200
+    assert "example.com" in r_get.json()["blocked_domains"]
+
+    # 2. Xóa bằng query ?domain=www.example.com -> gỡ sạch cả subdomain lẫn domain gốc đi kèm
+    r_del_sub = parent_client.delete(f"/policy/children/{cid}/domains/block?domain=www.example.com")
+    assert r_del_sub.status_code == 200
+    assert set(r_del_sub.json()["removed_domains"]) == {"example.com", "www.example.com"}
+    assert "example.com" not in r_del_sub.json()["data"]["blocked_domains"]
+
+    # 3. Thêm 2 subdomain + xóa domain gốc qua JSON body -> gỡ toàn bộ example.com & subdomain
+    parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "www.example.com"})
+    parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "m.example.com"})
+    r_del_root = parent_client.request(
+        "DELETE",
+        f"/policy/children/{cid}/domains/block",
+        json={"domain": "example.com"},
+    )
+    assert r_del_root.status_code == 200
+    assert set(r_del_root.json()["removed_domains"]) == {"example.com", "m.example.com", "www.example.com"}
+    assert r_del_root.json()["data"]["blocked_domains"] == []
+
+    # 4. Đuôi ccTLD cấp 2 (.com.vn, .edu.vn): sub.shop.com.vn trích gốc là shop.com.vn (không cắt nhầm thành com.vn)
+    r_vn = parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "sub.shop.com.vn"})
+    assert r_vn.status_code == 200
+    assert r_vn.json()["root_domain"] == "shop.com.vn"
+    assert "com.vn" not in r_vn.json()["data"]["blocked_domains"]
+    assert {"shop.com.vn", "sub.shop.com.vn"}.issubset(set(r_vn.json()["data"]["blocked_domains"]))
+
+    # NT6 bảo vệ cả subdomain của trường .edu.vn trong danh sách miễn chặn
+    assert parent_client.post(f"/policy/children/{cid}/domains/block", json={"domain": "sub.hanoi.edu.vn"}).status_code == 422
+
+    # 5. DELETE /domains/allow gỡ ngoại lệ
+    parent_client.post(f"/policy/children/{cid}/domains/allow", json={"domain": "scratch.mit.edu"})
+    r_del_allow = parent_client.delete(f"/policy/children/{cid}/domains/allow?domain=scratch.mit.edu")
+    assert r_del_allow.status_code == 200
+    assert "scratch.mit.edu" not in r_del_allow.json()["data"]["allowed_domains"]
