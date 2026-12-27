@@ -72,14 +72,22 @@ def is_windows_workstation_locked() -> bool:
             nbytes = wintypes.DWORD()
             if wtsapi32.WTSQuerySessionInformationW(0, active_sid, 25, ctypes.byref(buf), ctypes.byref(nbytes)):
                 try:
-                    if buf.value and nbytes.value >= 16:
-                       
-                        vals = (ctypes.c_uint32 * 4).from_address(buf.value)
-                        level, flags = int(vals[0]), int(vals[3])
+                    # WTSINFOEXW trên Windows có 4 byte padding sau Level do union WTSINFOEX_LEVEL_W
+                    # chứa LARGE_INTEGER (căn biên 8 byte):
+                    #   offset  0 (vals[0]): Level (1)
+                    #   offset  4 (vals[1]): padding (0)
+                    #   offset  8 (vals[2]): SessionId
+                    #   offset 12 (vals[3]): SessionState (0 = WTSActive)
+                    #   offset 16 (vals[4]): SessionFlags (0 = WTS_SESSIONSTATE_LOCK, 1 = WTS_SESSIONSTATE_UNLOCK)
+                    if buf.value and nbytes.value >= 20:
+                        vals = (ctypes.c_uint32 * 5).from_address(buf.value)
+                        level, sess_state, flags = int(vals[0]), int(vals[3]), int(vals[4])
                         if level == 1:
-                            if flags == 0:    
+                            if sess_state != 0:
                                 return True
-                            if flags == 1:    
+                            if flags == 0:    # WTS_SESSIONSTATE_LOCK
+                                return True
+                            if flags == 1:    # WTS_SESSIONSTATE_UNLOCK
                                 return False
                 finally:
                     if buf.value:
