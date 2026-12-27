@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -113,13 +113,20 @@ def command_message(cmd: Command) -> dict:
 
 
 def create_and_push(db: Session, device: Device, ctype: str, payload: dict, actor_id: str) -> tuple[Command, bool]:
-    """Tạo lệnh và thử đẩy qua WebSocket. Nếu offline, lệnh nằm hàng đợi và đi theo nhịp tim kế tiếp."""
+    """Tạo lệnh, commit trước khi đẩy WebSocket và chỉ đánh dấu delivered khi chưa acked (chống race condition)."""
     cmd = Command(device_id=device.id, type=ctype, payload=payload, created_by=actor_id)
     db.add(cmd)
-    db.flush()
+    db.commit()
+    db.refresh(cmd)
     pushed = push_from_sync(device.id, command_message(cmd))
     if pushed:
-        cmd.status, cmd.delivered_at = "delivered", utcnow()
+        db.execute(
+            update(Command)
+            .where(Command.id == cmd.id, Command.status == "pending")
+            .values(status="delivered", delivered_at=utcnow())
+        )
+        db.commit()
+        db.refresh(cmd)
     return cmd, pushed
 
 
