@@ -5,7 +5,7 @@
 
 ---
 
-## 1. Bảng ánh xạ Dữ liệu – Mục đích – Thời hạn lưu – Quyền truy cập
+## 1. Bảng Dữ liệu – Mục đích – Thời hạn lưu – Quyền truy cập
 
 Mọi trường dữ liệu lưu trữ trên `OGK-Server` và `OGK-Agent` đều phải giải trình mục đích sử dụng cụ thể. Các trường không phục vụ trực tiếp cho mục đích quản lý minh bạch đều bị loại bỏ khỏi lược đồ.
 
