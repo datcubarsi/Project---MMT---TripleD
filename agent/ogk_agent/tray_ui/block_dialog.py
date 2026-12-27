@@ -30,9 +30,8 @@ def explain_block_reason(reason: str) -> tuple[str, str]:
     raw = (reason or "").strip()
     if raw == "blocked_app_sha256":
         return (
-            "Ứng dụng nằm trong danh sách chặn (khớp mã nhận diện SHA-256)",
-            "Tệp thực thi này trùng mã băm SHA-256 với một ứng dụng đang bị Bố/Mẹ tạm chặn "
-            "(hệ thống vẫn nhận diện chính xác ngay cả khi tệp đã được đổi tên).",
+            "Ứng dụng nằm trong danh sách chặn",
+            "(Hệ thống vẫn nhận diện chính xác ngay cả khi tệp đã được đổi tên).",
         )
     if raw == "blocked_app_name":
         return (
@@ -42,7 +41,7 @@ def explain_block_reason(reason: str) -> tuple[str, str]:
     if raw == "not_in_allowlist":
         return (
             "Ứng dụng chưa có trong danh sách cho phép",
-            "Máy tính đang bật chế độ chỉ cho phép các ứng dụng được Bố/Mẹ phê duyệt (Allowlist).",
+            "Máy tính đang bật chế độ chỉ cho phép các ứng dụng được Bố/Mẹ phê duyệt.",
         )
     if raw.startswith("budget_exceeded:"):
         cat = raw.split(":", 1)[1].strip()
@@ -54,8 +53,8 @@ def explain_block_reason(reason: str) -> tuple[str, str]:
         )
     if raw == "doh_bypass":
         return (
-            "Ngăn vượt rào bộ lọc DNS (DoH)",
-            "Trình duyệt đang cố dùng DNS ẩn danh (DNS-over-HTTPS) vượt qua bộ lọc an toàn của OpenPact.",
+            "Ngăn vượt rào bộ lọc DNS",
+            "Trình duyệt đang cố dùng DNS ẩn danh vượt qua bộ lọc an toàn của OpenPact.",
         )
     if raw.startswith("category:"):
         cat = raw.split(":", 1)[1].strip()

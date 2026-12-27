@@ -103,7 +103,7 @@ class TodayPage(tk.Frame):
         br = self.block_banner.body
         block_left = tk.Frame(br, bg="#b45309")
         block_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        tk.Label(block_left, text="🛡️  THÔNG BÁO CHẶN & QUY TẮC ÁP DỤNG (NT4)", font=(FONT_FAMILY, 8, "bold"), fg="#fef3c7", bg="#b45309").pack(anchor="w")
+        tk.Label(block_left, text="🛡️  THÔNG BÁO CHẶN & QUY TẮC ÁP DỤNG", font=(FONT_FAMILY, 8, "bold"), fg="#fef3c7", bg="#b45309").pack(anchor="w")
         self.lbl_block_banner = tk.Label(block_left, text="", font=(FONT_FAMILY, 9, "bold"), fg="#ffffff", bg="#b45309", anchor="w", wraplength=620, justify="left")
         self.lbl_block_banner.pack(anchor="w")
         PillButton(
