@@ -251,6 +251,7 @@ class LocalDNSProxy:
         on_domain_blocked: Callable[[str, DomainDecision], None] | None = None,
         on_dns_tamper: Callable[[str, list[str]], None] | None = None,
         query_log_cooldown_sec: float = 30.0,
+        max_response_ttl: int = 10,
     ) -> None:
         self.blocklist = blocklist
         self.safesearch = safesearch
@@ -263,6 +264,7 @@ class LocalDNSProxy:
         self._on_domain_blocked = on_domain_blocked
         self._on_dns_tamper = on_dns_tamper
         self._query_log_cooldown = query_log_cooldown_sec
+        self.max_response_ttl = max(1, int(max_response_ttl))
         self._paused: bool = False
 
         # Tránh cài trùng 2 phiên WFP khi DNSBypassGuard đã bật sẵn
@@ -350,13 +352,22 @@ class LocalDNSProxy:
                 
                 return raw_query[:2] + hit[1][2:]
 
-        # 4. Chuyển tiếp lên upstream DNS
+        # 4. Chuyển tiếp lên upstream DNS và ép TTL ngắn để trình duyệt/Windows không giữ cache IP quá lâu
         wire_resp = self._forward_upstream(req)
         if wire_resp:
             try:
                 parsed = dns.message.from_wire(wire_resp)
+                max_ttl = self.max_response_ttl
+                modified = False
+                for section in (parsed.answer, parsed.authority, parsed.additional):
+                    for rrset in section:
+                        if rrset.ttl > max_ttl:
+                            rrset.ttl = max_ttl
+                            modified = True
+                if modified:
+                    wire_resp = parsed.to_wire()
                 ttls = [rr.ttl for rr in parsed.answer if rr.ttl > 0]
-                ttl = max(15, min(300, min(ttls))) if ttls else 30
+                ttl = max(1, min(max_ttl, min(ttls))) if ttls else max_ttl
                 with self._cache_lock:
                     if len(self._resp_cache) > 2000:
                         self._resp_cache.clear()

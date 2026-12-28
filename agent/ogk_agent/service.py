@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
 from ogk_agent import __version__
 from ogk_agent.config import AgentConfig, load_config
 from ogk_agent.dns_proxy.blocklist import BlocklistManager, DomainDecision
@@ -107,6 +109,33 @@ class _LocalIPCServer:
                             "daily_limit_min": runtime.policy.daily_limit_min,
                         },
                     )
+                    return
+
+                if path == "/enroll":
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        raw = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
+                        body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+                        status_snap = runtime.enroll_device(
+                            code=str(body.get("code", "")),
+                            device_name=body.get("device_name"),
+                            server_url=body.get("server_url"),
+                        )
+                        self._send_json(200, status_snap)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    except RuntimeError as exc:
+                        self._send_json(409, {"error": str(exc)})
+                    except httpx.HTTPStatusError as exc:
+                        try:
+                            detail = exc.response.json().get("detail", exc.response.text)
+                        except Exception:
+                            detail = exc.response.text
+                        self._send_json(exc.response.status_code, {"error": str(detail)})
+                    except httpx.RequestError as exc:
+                        self._send_json(502, {"error": f"Không kết nối được tới server: {exc}"})
+                    except Exception as exc:
+                        self._send_json(500, {"error": str(exc)})
                     return
 
                 if path == "/requests":
@@ -571,6 +600,7 @@ class AgentRuntime:
 
     def _on_exhausted_categories(self, categories: set[str]) -> None:
         self.blocklist.set_exhausted_categories(categories)
+        self.dns_proxy.clear_cache()
         self.app_control.set_exhausted_categories(categories)
 
     def _on_clock_tamper(self, _delta_sec: int) -> None:
@@ -624,6 +654,44 @@ class AgentRuntime:
         subj = subject if req_type == "false_block" and subject else f"more_time_{minutes or 15}m"
         self.event_queue.enqueue("unlock_request", subj, duration_sec=0)
         return created
+
+    def enroll_device(
+        self,
+        *,
+        code: str,
+        device_name: str | None = None,
+        server_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Ghép đôi thiết bị trực tiếp khi Agent đang chạy (gọi từ UI qua Local IPC)."""
+        clean_code = (code or "").strip().upper()
+        if len(clean_code) < 6:
+            raise ValueError("Mã ghép đôi không hợp lệ (cần mã 8 ký tự từ Phụ huynh).")
+        if self.client.is_enrolled:
+            raise RuntimeError("Thiết bị đã được ghép đôi rồi. Hãy gỡ liên kết trước nếu muốn ghép lại.")
+
+        clean_name = device_name.strip() if isinstance(device_name, str) and device_name.strip() else None
+        clean_url = server_url.strip() if isinstance(server_url, str) and server_url.strip() else None
+        creds = self.client.enroll_claim(clean_code, device_name=clean_name, server_url=clean_url)
+        self.revoked = False
+
+        if self._machine_dpapi or self.config.enforce_restricted_acl:
+            restrict_directory_acl(self.config.data_dir)
+
+        self.cache.prune_stale_events(creds.device_id, creds.child_id)
+        cached_pol = self.cache.load_policy()
+        if cached_pol is not None and cached_pol.child_id != creds.child_id:
+            self.cache.clear_policy()
+        if self.client.last_enrolled_age_group:
+            self.policy.set_age_group(self.client.last_enrolled_age_group, reset_defaults=True)
+
+        self.heartbeat.sync_policy(force=True)
+        self.heartbeat.trigger_now()
+        self.push_notification(
+            "Ghép đôi thành công!",
+            f"Thiết bị {creds.device_name} đã kết nối với tài khoản phụ huynh.",
+            kind="enrolled",
+        )
+        return self.get_status_snapshot()
 
     def _upsert_cached_task(self, task: dict[str, Any], *, remove: bool = False) -> None:
         tid = task.get("id")
@@ -751,7 +819,7 @@ class AgentRuntime:
             restrict_directory_acl(self.config.data_dir)
         creds = self.client.credentials
         if creds is None:
-            log.warning("Agent chưa ghép đôi! Hãy chạy lệnh `enroll` trước để kết nối với server.")
+            log.warning("Agent chưa ghép đôi! Có thể nhập mã ghép đôi trên giao diện OpenPact hoặc chạy lệnh `enroll`.")
         else:
             stale = self.cache.prune_stale_events(creds.device_id, creds.child_id)
             if stale:

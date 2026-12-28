@@ -432,3 +432,39 @@ def test_local_http_proxy_filters_url_paths_and_https_connect():
         assert any(h == "tiktok.com" for h, _ in blocked_hits)
     finally:
         proxy.stop()
+
+
+def test_dns_proxy_clamps_long_upstream_ttl_and_exhausted_clears_cache(tmp_path, make_agent_config):
+    """Phản hồi upstream có TTL dài (VD: 3600s) phải bị ép xuống <= max_response_ttl (10s) để browser/Windows hết cache nhanh."""
+    from ogk_agent.service import AgentRuntime
+
+    bl = BlocklistManager(categories_csv=DATA_DIR / "categories.csv", block_doh=True)
+    ss = SafeSearchEnforcer(enabled=False)
+    proxy = LocalDNSProxy(bl, ss, host="127.0.0.1", port=5353, max_response_ttl=10)
+
+    def fake_forward(req: dns.message.Message) -> bytes:
+        r = dns.message.make_response(req)
+        r.set_rcode(dns.rcode.NOERROR)
+        r.answer.append(dns.rrset.from_text(req.question[0].name, 3600, "IN", "A", "93.184.216.34"))
+        return r.to_wire()
+
+    proxy._forward_upstream = fake_forward
+
+    q1 = dns.message.make_query("olm.vn", dns.rdatatype.A).to_wire()
+    r1 = dns.message.from_wire(proxy.handle_wire_query(q1))
+    assert r1.rcode() == dns.rcode.NOERROR
+    assert r1.answer[0].ttl == 10
+
+    # Gọi lần 2 lấy từ cache nội bộ cũng vẫn có TTL <= 10
+    q2 = dns.message.make_query("olm.vn", dns.rdatatype.A).to_wire()
+    r2 = dns.message.from_wire(proxy.handle_wire_query(q2))
+    assert r2.answer[0].ttl == 10
+
+    # Khi danh mục hết ngân sách (_on_exhausted_categories), cache DNS proxy bị xóa ngay
+    rt = AgentRuntime(make_agent_config(enable_dns_proxy=False))
+    try:
+        rt.dns_proxy._resp_cache[("youtube.com", int(dns.rdatatype.A))] = (9e12, b"cached")
+        rt._on_exhausted_categories({"entertainment"})
+        assert rt.dns_proxy._resp_cache == {}
+    finally:
+        rt.stop()

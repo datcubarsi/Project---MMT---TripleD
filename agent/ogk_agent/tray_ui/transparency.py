@@ -8,6 +8,7 @@ Các phần chi tiết được tách gọn theo trách nhiệm:
 from __future__ import annotations
 
 import logging
+import socket
 import threading
 import tkinter as tk
 from tkinter import messagebox
@@ -76,6 +77,8 @@ class TransparencyWindow:
         self._last_requests: list[dict[str, Any]] = []
         self._last_tasks: list[dict[str, Any]] = []
         self._last_tamper_popup_key: str = ""
+        self._enrolling: bool = False
+        self._enroll_server_initialized: bool = False
 
         self.root = tk.Tk()
         self.root.title("OpenPact — Góc Minh Bạch Của Em")
@@ -165,6 +168,7 @@ class TransparencyWindow:
 
     def _build_shell(self) -> None:
         th = self.t
+        self._enroll_server_initialized = False
         self.root.configure(bg=th["bg"])
         self.outer = tk.Frame(self.root, bg=th["bg"])
         self.outer.pack(fill=tk.BOTH, expand=True)
@@ -228,6 +232,64 @@ class TransparencyWindow:
             )
             btn.pack(side=tk.LEFT, padx=2)
             self._tab_buttons.append(btn)
+
+        # Khung ghép đôi thiết bị (chỉ hiện khi Agent chưa enroll)
+        self.enroll_wrap = tk.Frame(self.outer, bg=th["bg"], padx=20, pady=0)
+        enroll_card = RoundedCard(
+            self.enroll_wrap, bg_outer=th["bg"], bg_inner=th["card_bg"],
+            border_color=th["accent"], shadow_color=th["card_shadow"], radius=20, pad_x=18, pad_y=14,
+        )
+        enroll_card.pack(fill=tk.X, pady=(0, 8))
+        eb = enroll_card.body
+
+        eb_top = tk.Frame(eb, bg=th["card_bg"])
+        eb_top.pack(fill=tk.X)
+        PillBadge(
+            eb_top, text="🔗 Thiết bị chưa ghép đôi", bg_outer=th["card_bg"],
+            bg_fill=th["amber_bg"], fg=th["amber_fg"], font=(FONT_FAMILY, 8, "bold"), pad_x=10, height=22,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            eb_top,
+            text="Nhập mã ghép đôi 8 ký tự từ Bảng điều khiển Phụ huynh để kết nối thiết bị này với Server.",
+            font=(FONT_FAMILY, 9), fg=th["text_muted"], bg=th["card_bg"],
+        ).pack(side=tk.LEFT, padx=(10, 0))
+
+        eb_form = tk.Frame(eb, bg=th["card_bg"])
+        eb_form.pack(fill=tk.X, pady=(10, 0))
+
+        tk.Label(eb_form, text="Mã 8 ký tự:", font=(FONT_FAMILY, 9, "bold"), fg=th["text"], bg=th["card_bg"]).pack(side=tk.LEFT)
+        self.ent_enroll_code = tk.Entry(
+            eb_form, width=12, font=("Consolas", 11, "bold"), fg=th["text"], bg=th["soft_item_bg"],
+            insertbackground=th["text"], relief="flat", highlightthickness=1,
+            highlightbackground=th["card_border"], highlightcolor=th["accent"],
+        )
+        self.ent_enroll_code.pack(side=tk.LEFT, padx=(6, 14), ipady=5)
+        self.ent_enroll_code.bind("<Return>", lambda _e: self._submit_enroll())
+
+        tk.Label(eb_form, text="Tên thiết bị:", font=(FONT_FAMILY, 9, "bold"), fg=th["text"], bg=th["card_bg"]).pack(side=tk.LEFT)
+        self.ent_enroll_name = tk.Entry(
+            eb_form, width=18, font=(FONT_FAMILY, 9), fg=th["text"], bg=th["soft_item_bg"],
+            insertbackground=th["text"], relief="flat", highlightthickness=1,
+            highlightbackground=th["card_border"], highlightcolor=th["accent"],
+        )
+        self.ent_enroll_name.insert(0, (socket.gethostname() or "Windows-PC")[:80])
+        self.ent_enroll_name.pack(side=tk.LEFT, padx=(6, 14), ipady=5)
+
+        tk.Label(eb_form, text="Server URL:", font=(FONT_FAMILY, 9, "bold"), fg=th["text"], bg=th["card_bg"]).pack(side=tk.LEFT)
+        self.ent_enroll_server = tk.Entry(
+            eb_form, width=24, font=("Consolas", 9), fg=th["text"], bg=th["soft_item_bg"],
+            insertbackground=th["text"], relief="flat", highlightthickness=1,
+            highlightbackground=th["card_border"], highlightcolor=th["accent"],
+        )
+        self.ent_enroll_server.insert(0, "http://127.0.0.1:8000")
+        self.ent_enroll_server.pack(side=tk.LEFT, padx=(6, 14), ipady=5)
+
+        self.btn_enroll_submit = PillButton(
+            eb_form, text="Kết nối thiết bị", command=self._submit_enroll,
+            bg_outer=th["card_bg"], bg_fill=th["accent"], bg_hover=th["accent_hover"], fg="#ffffff",
+            font=(FONT_FAMILY, 9, "bold"), pad_x=16, height=34, radius=12,
+        )
+        self.btn_enroll_submit.pack(side=tk.RIGHT)
 
         # Vùng nội dung có cuộn mượt + 3 trang con
         self.scroll = ScrollableFrame(self.outer, bg=th["bg"])
@@ -327,7 +389,59 @@ class TransparencyWindow:
         self._select_tab(cur_tab)
         self._render_all()
 
-    # ---------- Nạp dữ liệu & Gửi yêu cầu ----------
+    # ---------- Nạp dữ liệu, Ghép đôi & Gửi yêu cầu ----------
+
+    def _submit_enroll(self) -> None:
+        if self._enrolling:
+            return
+        code = self.ent_enroll_code.get().strip().upper()
+        if len(code) < 6:
+            messagebox.showerror("OpenPact", "Em hoặc Bố/Mẹ hãy nhập đủ mã ghép đôi 8 ký tự nhé.", parent=self.root)
+            self.ent_enroll_code.focus_set()
+            return
+        device_name = self.ent_enroll_name.get().strip() or None
+        server_url = self.ent_enroll_server.get().strip() or None
+
+        self._enrolling = True
+        self.btn_enroll_submit.set_text("Đang kết nối...")
+
+        def _worker() -> None:
+            try:
+                if self._demo_data is not None:
+                    self._demo_data.setdefault("/status", {})["enrolled"] = True
+                    err_msg = None
+                else:
+                    with httpx.Client(base_url=self.ipc_url, timeout=12.0) as client:
+                        resp = client.post(
+                            "/enroll",
+                            json={"code": code, "device_name": device_name, "server_url": server_url},
+                        )
+                        data = resp.json()
+                        if resp.status_code >= 400:
+                            err_msg = str(data.get("error") or f"HTTP {resp.status_code}")
+                        else:
+                            err_msg = None
+            except Exception as exc:
+                err_msg = str(exc)
+
+            def _done() -> None:
+                self._enrolling = False
+                self.btn_enroll_submit.set_text("Kết nối thiết bị")
+                if err_msg:
+                    messagebox.showerror("OpenPact — Ghép đôi thất bại", err_msg, parent=self.root)
+                else:
+                    self.ent_enroll_code.delete(0, tk.END)
+                    messagebox.showinfo(
+                        "OpenPact",
+                        "Ghép đôi thiết bị thành công! Chính sách từ Bố/Mẹ đã được đồng bộ.",
+                        parent=self.root,
+                    )
+                    self.refresh_all()
+                    self._trigger_background_sync()
+
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, name="ogk-ui-enroll", daemon=True).start()
 
     def _submit_request(self, payload: dict[str, Any]) -> None:
         try:
@@ -373,12 +487,23 @@ class TransparencyWindow:
 
         if not self._connected:
             self.badge_conn.set_text_and_colors("● Chưa kết nối", bg_outer=th["nav_bg"], bg_fill=th["pill_bg"], fg=th["text_muted"])
+            self.enroll_wrap.pack_forget()
+        elif not status.get("enrolled", True):
+            self.badge_conn.set_text_and_colors("● Chưa ghép đôi", bg_outer=th["nav_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
+            if not self._enroll_server_initialized and status.get("server_url"):
+                self.ent_enroll_server.delete(0, tk.END)
+                self.ent_enroll_server.insert(0, str(status["server_url"]))
+                self._enroll_server_initialized = True
+            self.enroll_wrap.pack(fill=tk.X, before=self.scroll)
         elif q.get("locked"):
             self.badge_conn.set_text_and_colors("● Đang tạm khóa", bg_outer=th["nav_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
+            self.enroll_wrap.pack_forget()
         elif status.get("online"):
             self.badge_conn.set_text_and_colors(f"● Trực tuyến · v{status.get('policy_version', 0)}", bg_outer=th["nav_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
+            self.enroll_wrap.pack_forget()
         else:
             self.badge_conn.set_text_and_colors("● Ngoại tuyến", bg_outer=th["nav_bg"], bg_fill=th["amber_bg"], fg=th["amber_fg"])
+            self.enroll_wrap.pack_forget()
 
         unread_tasks = sum(1 for t in self._last_tasks if t.get("status") in ("assigned", "rejected"))
         if len(self._tab_buttons) > 1:

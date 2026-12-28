@@ -54,6 +54,7 @@ class TrayApp:
         self.strict_tray = strict_tray
         self._stop = threading.Event()
         self._icon: Any = None
+        self._enrolled: bool = True
         self._status_text = "OpenPact — Đang kết nối..."
 
     def _launch_transparency(self, initial_tab: int = 0) -> None:
@@ -111,7 +112,12 @@ class TrayApp:
                     in_grace = bool(q.get("in_grace_period", False))
                     grace_rem = int(q.get("grace_remaining_sec", 0))
                     tampered = bool(st.get("policy_tampered", False))
-                    if tampered:
+                    enrolled = bool(st.get("enrolled", True))
+                    self._enrolled = enrolled
+                    if not enrolled:
+                        color = "#d97706"  # Cam: chờ nhập mã ghép đôi trên UI
+                        self._status_text = "OpenPact — Chưa ghép đôi thiết bị (nhập mã)"
+                    elif tampered:
                         color = "#dc2626"  # Đỏ: cảnh báo giả mạo policy
                         self._status_text = "OpenPact — CẢNH BÁO: Chữ ký policy không hợp lệ!"
                     elif locked:
@@ -166,6 +172,11 @@ class TrayApp:
 
         menu = pystray.Menu(
             pystray.MenuItem(lambda _item: self._status_text, lambda: None, enabled=False),
+            pystray.MenuItem(
+                "Ghép đôi thiết bị (Nhập mã)",
+                lambda: self._launch_transparency(0),
+                visible=lambda _item: not self._enrolled,
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Mở màn hình minh bạch", lambda: self._launch_transparency(0), default=True),
             pystray.MenuItem("Xin thêm 15 phút", lambda: self._quick_request_more_time(15)),

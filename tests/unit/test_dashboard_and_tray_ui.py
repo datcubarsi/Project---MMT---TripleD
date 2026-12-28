@@ -363,3 +363,44 @@ def test_tray_watchdog_auto_suspends_on_timeout_and_resumes_when_icon_returns(tm
             assert rt.quota.external_pause is False
     finally:
         rt.stop()
+
+
+def test_agent_enroll_via_local_ipc_before_cli_enroll(live_server: str, make_agent_config):
+    """Khởi chạy Agent trước khi ghép đôi -> nhập mã ghép đôi qua Local IPC POST /enroll -> đồng bộ policy ngay."""
+    with httpx.Client(base_url=live_server, timeout=10.0) as parent_http:
+        parent_http.post("/auth/register", json={
+            "email": "ui_enroll@openpact.app",
+            "full_name": "UI Enroll Parent",
+            "password": "UiEnrollPass#2026",
+        })
+        login = parent_http.post("/auth/login", json={"email": "ui_enroll@openpact.app", "password": "UiEnrollPass#2026"}).json()
+        parent_http.headers["X-CSRF-Token"] = login["csrf_token"]
+        child = parent_http.post("/children", json={"display_name": "Bé Na", "age_group": "6-8"}).json()
+        code = parent_http.post("/enroll/code", json={"child_id": child["id"]}).json()["code"]
+
+        ipc_port = find_free_port()
+        cfg = make_agent_config(server_url="http://127.0.0.1:9", ipc_port=ipc_port)
+        rt = AgentRuntime(cfg)
+        rt.start(start_ws=True, start_ipc=True)
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{ipc_port}", timeout=5.0) as ipc:
+                st0 = ipc.get("/status").json()
+                assert st0["enrolled"] is False
+
+                bad = ipc.post("/enroll", json={"code": "WRONGCOD", "server_url": live_server})
+                assert bad.status_code == 400
+
+                ok = ipc.post("/enroll", json={"code": code, "device_name": "PC-UI-Enroll", "server_url": live_server})
+                assert ok.status_code == 200, ok.text
+                snap = ok.json()
+                assert snap["enrolled"] is True
+                assert snap["child_id"] == child["id"]
+                assert snap["device_name"] == "PC-UI-Enroll"
+                assert snap["age_group"] == "6-8"
+                assert snap["policy_version"] >= 1
+
+                # Đã ghép đôi rồi -> từ chối ghép đè từ UI (409)
+                dup = ipc.post("/enroll", json={"code": code, "server_url": live_server})
+                assert dup.status_code == 409
+        finally:
+            rt.stop()
