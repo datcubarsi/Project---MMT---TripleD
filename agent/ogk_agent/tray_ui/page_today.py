@@ -91,6 +91,29 @@ class TodayPage(tk.Frame):
             font=(FONT_FAMILY, 9, "bold"), pad_x=14, height=34,
         ).pack(side=tk.RIGHT, padx=(10, 0))
 
+        self.tray_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#be123c", radius=18, pad_x=18, pad_y=12)
+        tyr = self.tray_banner.body
+        tray_left = tk.Frame(tyr, bg="#be123c")
+        tray_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            tray_left,
+            text="⚠  MẤT TÍN HIỆU BIỂU TƯỢNG · TẠM DỪNG GIÁM SÁT",
+            font=(FONT_FAMILY, 8, "bold"),
+            fg="#ffe4e6",
+            bg="#be123c",
+        ).pack(anchor="w")
+        self.lbl_tray_banner = tk.Label(
+            tray_left,
+            text="",
+            font=(FONT_FAMILY, 10, "bold"),
+            fg="#ffffff",
+            bg="#be123c",
+            anchor="w",
+            wraplength=660,
+            justify="left",
+        )
+        self.lbl_tray_banner.pack(anchor="w")
+
         self.pause_banner = RoundedCard(self, bg_outer=th["bg"], bg_inner="#0f766e", radius=18, pad_x=18, pad_y=12)
         pr = self.pause_banner.body
         pause_left = tk.Frame(pr, bg="#0f766e")
@@ -338,23 +361,35 @@ class TodayPage(tk.Frame):
         age_txt = f" · {age_label}" if age_label else ""
         self.badge_top.set_text_and_colors(f"Góc nhìn minh bạch của {dev_name}{age_txt}", bg_outer=th["bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])
 
-        tray_suspended = bool(status.get("monitoring_suspended"))
-        parent_paused = bool(self._policy_is_paused(status, policy, q)) if hasattr(self, "_policy_is_paused") else bool(
-            (not tray_suspended) and (status.get("paused") or policy.get("paused") or q.get("paused"))
+        tray_suspended = bool(
+            status.get("monitoring_suspended") or policy.get("monitoring_suspended") or q.get("tray_suspended")
         )
+        raw_parent_paused = (
+            status.get("parent_paused")
+            if "parent_paused" in status
+            else (
+                policy.get("parent_paused")
+                if "parent_paused" in policy
+                else (status.get("paused") or policy.get("paused") or q.get("paused"))
+            )
+        )
+        parent_paused = bool((not tray_suspended) and raw_parent_paused)
         paused_until = str(status.get("paused_until") or policy.get("paused_until") or q.get("paused_until") or "")
         if tray_suspended:
-            self.lbl_pause_banner.configure(
-                text="Mất biểu tượng hoặc tín hiệu Open Pact — Agent tự tạm dừng giám sát và chỉ chạy lại khi icon hiển thị trở lại."
+            self.pause_banner.pack_forget()
+            self.lbl_tray_banner.configure(
+                text="Mất biểu tượng hoặc tín hiệu OpenPact — Agent tự tạm dừng giám sát và chỉ chạy lại khi icon hiển thị trở lại."
             )
-            self.pause_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
+            self.tray_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
         elif parent_paused:
+            self.tray_banner.pack_forget()
             until_txt = f" đến {paused_until[:16].replace('T', ' ')} UTC" if paused_until else ""
             self.lbl_pause_banner.configure(
                 text=f"Bố/Mẹ đang tạm tắt giới hạn & bộ lọc{until_txt}. Không trừ giờ sử dụng trong lúc tạm nghỉ."
             )
             self.pause_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
         else:
+            self.tray_banner.pack_forget()
             self.pause_banner.pack_forget()
 
         recent_blocks_top = policy.get("recent_blocks") or []

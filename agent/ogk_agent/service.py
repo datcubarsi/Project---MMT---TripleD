@@ -404,13 +404,17 @@ class AgentRuntime:
 
     def _set_tray_suspended(self, suspended: bool, *, reason: str | None = None) -> bool:
         with self._tray_lock:
-            changed = suspended != self._tray_suspended or (suspended and reason and reason != self._tray_suspend_reason)
             was = self._tray_suspended
-            self._tray_suspended = bool(suspended)
-            self._tray_visible = not self._tray_suspended
-            self._tray_suspend_reason = (reason or "tray_lost") if self._tray_suspended else None
+            new_suspended = bool(suspended)
+            changed = new_suspended != was
+            self._tray_suspended = new_suspended
+            self._tray_visible = not new_suspended
+            if not new_suspended:
+                self._tray_suspend_reason = None
+            elif not was:
+                self._tray_suspend_reason = reason or "tray_lost"
         self._sync_pause_enforcers()
-        if self._tray_suspended != was:
+        if changed:
             if self._tray_suspended:
                 log.warning(
                     "Mất biểu tượng hoặc tín hiệu Open Pact (%s) -> TỰ TẠM DỪNG GIÁM SÁT.",
@@ -779,6 +783,7 @@ class AgentRuntime:
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
             "paused": self.policy.is_paused or self.monitoring_suspended,
+            "parent_paused": self.policy.is_paused,
             "paused_until": self.policy.paused_until_iso,
             "tray_visible": self.tray_visible,
             "monitoring_suspended": self.monitoring_suspended,
@@ -802,6 +807,7 @@ class AgentRuntime:
             "age_label": self.policy.age_label,
             "daily_limit_min": self.policy.daily_limit_min,
             "paused": self.policy.is_paused or self.monitoring_suspended,
+            "parent_paused": self.policy.is_paused,
             "paused_until": self.policy.paused_until_iso,
             "tray_visible": self.tray_visible,
             "monitoring_suspended": self.monitoring_suspended,
@@ -1150,7 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
                     rc = tray_proc.poll()
                     if rc is not None:
                         tray_exit_reported = True
-                        if ns.require_tray or rc != 0:
+                        if (ns.require_tray or rc != 0) and not runtime.monitoring_suspended:
                             log.error(
                                 "Mất biểu tượng khay hệ thống (exit=%s) -> tự tạm dừng giám sát & báo phụ huynh (chờ icon hiển thị lại).",
                                 rc,

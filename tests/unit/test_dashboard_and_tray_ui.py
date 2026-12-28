@@ -404,3 +404,90 @@ def test_agent_enroll_via_local_ipc_before_cli_enroll(live_server: str, make_age
                 assert dup.status_code == 409
         finally:
             rt.stop()
+
+
+def test_today_page_tray_lost_banner_not_green_and_no_2h_pause_overlap(tmp_path):
+    """Banner mất tín hiệu icon dùng màu cảnh báo (không xanh lá) và không hiển thị kèm tiêu đề Tạm nghỉ 2h."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from ogk_agent.config import AgentConfig
+
+    agent_dir = str(Path(__file__).resolve().parents[2] / "agent")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = agent_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+
+    tk_script = """
+import tkinter as tk
+from ogk_agent.tray_ui.page_today import TodayPage
+from ogk_agent.tray_ui.theme import THEMES
+
+root = tk.Tk()
+root.withdraw()
+try:
+    page = TodayPage(root, theme=THEMES[1], on_open_request=lambda *_args: None)
+    page.pack()
+
+    # 1. Mất tín hiệu icon (kể cả khi status.paused=True do monitoring_suspended=True)
+    page.render(
+        {
+            "device_name": "LAPTOP-TEST",
+            "age_group": "15-17",
+            "paused": True,
+            "parent_paused": False,
+            "monitoring_suspended": True,
+            "quota": {"used_today_sec": 420, "limit_sec": 9000, "remaining_sec": 8580, "paused": True, "tray_suspended": True},
+        },
+        {"age_group": "15-17", "paused": True, "monitoring_suspended": True, "recent_blocks": []},
+        [],
+    )
+    root.update_idletasks()
+    assert page.tray_banner.winfo_manager() == "pack"
+    assert page.pause_banner.winfo_manager() == ""
+    assert page.tray_banner._bg_inner != "#0f766e"
+    assert "mất biểu tượng hoặc tín hiệu" in page.lbl_tray_banner.cget("text").lower()
+
+    # 2. Phụ huynh bật Tạm nghỉ 2h (tray vẫn bình thường) -> chỉ hiện pause_banner, ẩn tray_banner
+    page.render(
+        {
+            "device_name": "LAPTOP-TEST",
+            "age_group": "15-17",
+            "paused": True,
+            "parent_paused": True,
+            "paused_until": "2026-12-28T11:00:00Z",
+            "monitoring_suspended": False,
+            "quota": {"used_today_sec": 420, "limit_sec": 9000, "remaining_sec": 8580, "paused": True, "tray_suspended": False},
+        },
+        {"age_group": "15-17", "paused": True, "monitoring_suspended": False, "recent_blocks": []},
+        [],
+    )
+    root.update_idletasks()
+    assert page.pause_banner.winfo_manager() == "pack"
+    assert page.tray_banner.winfo_manager() == ""
+finally:
+    root.destroy()
+"""
+    res = subprocess.run([sys.executable, "-c", tk_script], capture_output=True, text=True, env=env)
+    if res.returncode != 0 and "TclError" in res.stderr:
+        pytest.skip(f"Tkinter không khả dụng trong môi trường test: {res.stderr.strip()}")
+    assert res.returncode == 0, res.stderr
+
+    # 3. Gửi lặp sự kiện mất tín hiệu icon (tray_closed -> tray_exit_0) không gửi trùng thông báo
+    cfg = AgentConfig(
+        data_dir=tmp_path / "tray_dedup",
+        enable_dns_proxy=False,
+        enable_http_proxy=False,
+        ipc_port=find_free_port(),
+    )
+    rt = AgentRuntime(cfg)
+    try:
+        rt.handle_tray_heartbeat(visible=False, error="tray_closed")
+        rt.handle_tray_heartbeat(visible=False, error="tray_exit_0")
+        notifs = rt.drain_notifications()
+        tray_notifs = [n for n in notifs if n.get("kind") == "tray_suspended"]
+        assert len(tray_notifs) == 1
+        assert rt.monitoring_paused_reason == "tray_closed"
+    finally:
+        rt.stop()
+
