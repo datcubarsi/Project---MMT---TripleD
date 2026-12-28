@@ -69,18 +69,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 3. Ở trang **Tổng quan cả nhà**, bấm **`Thiết bị & Lệnh →`** trên thẻ của **Minh Khôi** (hoặc **Gia Hân**).
 4. Bấm nút **`Tạo mã ghép 8 ký tự`** → bấm **Sao chép mã** *(mã có hiệu lực 10 phút)*.
 
-### Bước 3: Ghép đôi & Chạy Agent (mở cửa sổ CMD #2)
-
+### Bước 3: Chạy Agent và Ghép đôi (mở cửa sổ CMD #2)
+Di chuyển vào thư mục agent
 ```cmd
 cd agent
 ```
-```cmd
-python -m ogk_agent.service enroll --server http://127.0.0.1:8000 --code MA_8_KY_TU_VUA_COPY --name "May-Cua-Be"
-```
-
-*(Thay `MA_8_KY_TU_VUA_COPY` bằng mã 8 ký tự vừa copy, **không** gõ dấu `< >`. Lệnh `enroll` chỉ làm 1 lần duy nhất.)*
-
-Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế độ**:
+Chạy Agent theo **1 trong 2 chế độ**:
 
 - **Chế độ Test nhẹ (không cần quyền Admin — không khóa màn hình thật):**
   ```cmd
@@ -92,6 +86,11 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
   ```
 
 > Cờ `--tray` sẽ tự mở luôn biểu tượng khiên OpenPact ở góc phải thanh taskbar (bấm đúp để mở **Màn hình minh bạch** cho trẻ).
+
+Sau khi Agent khởi động và hiện biểu tượng trên khay hệ thống (Tray UI), tiến hành Ghép đôi thiết bị:
+1. Đăng nhập Dashboard phụ huynh và tạo mã ghép đôi 8 ký tự.
+2. Trên giao diện Tray UI của Agent, nhập mã ghép đôi rồi xác nhận.
+3. Khi màn hình hiện Ghép đôi thành công!, Agent sẽ tự động đồng bộ chính sách và bắt đầu giám sát.
 
 ### Bước 4: Kiểm tra nhanh hoạt động
 - Tải lại Dashboard (`F5`) → thiết bị chuyển từ **Offline** sang **Online**.
@@ -144,14 +143,7 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
    curl http://192.168.1.15:8000/health
    ```
    → Hiện `{"status":"ok"}` là hai máy đã thông nhau.
-3. **Ghép đôi với Máy 1** *(làm 1 lần)*:
-   ```cmd
-   cd agent
-   ```
-   ```cmd
-   python -m ogk_agent.service enroll --server http://192.168.1.15:8000 --code MA_8_KY_TU_VUA_COPY --name "May-Cua-Be"
-   ```
-4. **Chạy Agent** *(mở CMD bằng **Run as Administrator** để chặn web thật trên trình duyệt & khóa màn hình thật)*:
+3. **Chạy Agent** *(mở CMD bằng **Run as Administrator** để chặn web thật trên trình duyệt & khóa màn hình thật)*:
    ```cmd
    cd agent
    ```
@@ -159,6 +151,10 @@ Sau khi hiện `Ghép đôi thành công!`, chạy Agent theo **1 trong 2 chế 
    python -m ogk_agent.service run --dns-port 53 --system-dns --enforce-lock --tray
    ```
    *(Nếu chỉ muốn test nhẹ không khóa màn hình / không đổi DNS toàn máy, chạy: `python -m ogk_agent.service run --dns-port 5353 --tray`.)*
+4. **Ghép đôi với Máy 1** *(làm 1 lần)*:
+   - Đăng nhập Dashboard phụ huynh và tạo mã ghép đôi 8 ký tự.
+   - Trên giao diện Tray UI của Agent, nhập mã ghép đôi rồi xác nhận.
+   - Khi màn hình hiện Ghép đôi thành công!, Agent sẽ tự động đồng bộ chính sách và bắt đầu giám sát.
 
 > **Nếu 2 máy ở khác mạng (qua Internet):** Trên Máy 1 chạy thêm `ngrok http 8000` hoặc `cloudflared tunnel --url http://127.0.0.1:8000` để lấy link `https://...`, rồi truyền link đó vào `--server` ở bước `enroll` trên Máy 2.
 
