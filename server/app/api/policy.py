@@ -1,4 +1,4 @@
-"""Chính sách: phụ huynh đặt luật, trẻ xem luật của mình (NT5), agent tải bản đã ký (HMAC)."""
+"""Chính sách: phụ huynh đặt luật, trẻ xem luật của mình, agent tải bản đã ký (HMAC)."""
 from datetime import timedelta
 from typing import Literal
 

@@ -1,4 +1,4 @@
-"""Cửa sổ giải thích lý do khi chặn ứng dụng (F2 — không im lặng, minh bạch với trẻ).
+"""Cửa sổ giải thích lý do khi chặn ứng dụng.
 
 Hiển thị rõ tên ứng dụng, lý do bị chặn bằng tiếng Việt dễ hiểu, thời điểm và nút
 mở màn hình minh bạch để trẻ có thể trao đổi hoặc báo chặn nhầm với phụ huynh.

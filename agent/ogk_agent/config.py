@@ -61,12 +61,12 @@ class AgentConfig:
     dns_port: int = 53
     upstream_dns: tuple[str, ...] = ("8.8.8.8", "1.1.1.1")
     configure_system_dns: bool = False  # Bật True khi chạy quyền Admin ở môi trường thật
-    enforce_dns_guard: bool = True      # Bật Firewall chặn 53/853/DoH bootstrap & Watchdog chống đổi sang 8.8.8.8 (F2)
+    enforce_dns_guard: bool = True      # Bật Firewall chặn 53/853/DoH bootstrap & Watchdog chống đổi sang 8.8.8.8 
     enable_dns_proxy: bool = True
     safesearch_enabled: bool = True
     block_doh: bool = True
 
-    # HTTP/HTTPS Proxy cục bộ tùy chọn để lọc theo đường dẫn (F2 - Có thì tốt)
+    # HTTP/HTTPS Proxy cục bộ tùy chọn để lọc theo đường dẫn
     enable_http_proxy: bool = False
     http_proxy_port: int = 8080
     blocked_url_paths: tuple[str, ...] = ()
@@ -80,15 +80,15 @@ class AgentConfig:
 
     # Thực thi
     quota_tick_sec: int = 1
-    idle_threshold_sec: int = 300       # 5 phút không thao tác -> dừng đếm thời gian sử dụng thực (F1)
-    quota_lock_grace_sec: int = 60      # 60 giây ân hạn để trẻ lưu bài khi hết giờ (F1)
-    grace_period_sec: int = 60          # 60 giây ân hạn để trẻ lưu bài trước khi khóa khi hết quota (F1)
+    idle_threshold_sec: int = 300       # 5 phút không thao tác -> dừng đếm thời gian sử dụng thực 
+    quota_lock_grace_sec: int = 60      # 60 giây ân hạn để trẻ lưu bài khi hết giờ 
+    grace_period_sec: int = 60          # 60 giây ân hạn để trẻ lưu bài trước khi khóa khi hết quota 
     app_scan_interval_sec: float = 2.5
     enforce_os_lock: bool = False       # Bật True để gọi LockWorkStation() thật trên Windows
     enforce_app_kill: bool = True
     lock_system_dns: bool = False       # Bật True để tự kiểm tra chống đổi DNS thủ công & chặn port 53 ngoài
     enforce_restricted_acl: bool = False
-    show_block_dialog: bool = True      # Hiển thị cửa sổ giải thích lý do khi chặn ứng dụng, không im lặng (F2)
+    show_block_dialog: bool = True      # Hiển thị cửa sổ giải thích lý do khi chặn ứng dụng, không im lặng 
     require_tray_watchdog: bool = False # Bật True để tự tạm dừng giám sát khi mất icon / mất tín hiệu Tray
     tray_watchdog_timeout_sec: float = 15.0  # Ngưỡng mất tín hiệu Tray (giây) trước khi tự tạm dừng giám sát
 

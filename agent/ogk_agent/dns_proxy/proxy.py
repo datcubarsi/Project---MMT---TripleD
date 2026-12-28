@@ -320,7 +320,7 @@ class LocalDNSProxy:
         domain = normalize_domain(q.name.to_text())
         decision = self.blocklist.evaluate(domain)
 
-        # Khi phụ huynh bật chế độ Tạm nghỉ 2 giờ: tạm bỏ qua chặn DNS (F4)
+        # Khi phụ huynh bật chế độ Tạm nghỉ 2 giờ: tạm bỏ qua chặn DNS
         with self._cache_lock:
             paused = self._paused
 

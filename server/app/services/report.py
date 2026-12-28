@@ -1,4 +1,4 @@
-"""Tổng hợp báo cáo cho phụ huynh và trẻ (cùng một bộ số liệu, NT5), xuất CSV/PDF.
+"""Tổng hợp báo cáo cho phụ huynh và trẻ, xuất CSV/PDF.
 
 Quy ước: ngày tính theo UTC. Thời lượng dùng ứng dụng = tổng duration_sec của sự kiện app_stop;
 top tên miền = số lượt truy vấn domain_query; lượt chặn = blocked_app + blocked_domain.

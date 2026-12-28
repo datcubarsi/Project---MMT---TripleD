@@ -1,6 +1,6 @@
 """Giám sát tiến trình Windows và chặn/mở ứng dụng theo `app_mode` (`blocklist` / `allowlist`) và ngân sách nhóm.
 
-Tính năng (F1 & F2):
+Tính năng:
 - Quét tiến trình đang chạy qua `psutil`, đối chiếu theo tên ứng dụng VÀ mã băm SHA-256 của tệp thực thi
   (có đệm kết quả băm theo `(path, mtime_ns, size)` để tránh tốn CPU, đồng thời nhận diện ngay cả khi trẻ đổi tên `.exe`).
 - Hỗ trợ phân loại nhóm ứng dụng (`category`) và hành động riêng (`allow` / `limit` / `block`),
@@ -60,7 +60,7 @@ PROTECTED_SYSTEM_APPS: frozenset[str] = frozenset(
     }
 )
 
-# Nhận diện nhóm mặc định cho các ứng dụng phổ biến (luôn ưu tiên category phụ huynh cấu hình trong AppRule)
+# Nhận diện nhóm mặc định cho các ứng dụng phổ biến
 DEFAULT_APP_CATEGORIES: dict[str, str] = {
     # Trò chơi (games)
     "roblox": "games",

@@ -1,6 +1,6 @@
-"""Proxy HTTP/HTTPS cục bộ tùy chọn (F2 — Có thì tốt): lọc URL theo đường dẫn (HTTP) và tên miền (HTTPS CONNECT).
+"""Proxy HTTP/HTTPS cục bộ tùy chọn: lọc URL theo đường dẫn (HTTP) và tên miền (HTTPS CONNECT).
 
-Nguyên tắc bảo vệ quyền riêng tư (NT2):
+Nguyên tắc bảo vệ quyền riêng tư:
 - Với HTTP thuần: kiểm tra tên miền qua `BlocklistManager` và kiểm tra quy tắc đường dẫn (`blocked_url_paths`),
   nếu bị chặn sẽ trả về trang HTML 403 giải thích lý do minh bạch của OpenPact.
 - Với HTTPS (`CONNECT host:port`): kiểm tra hostname (SNI/Authority) qua `BlocklistManager` mà KHÔNG giải mã

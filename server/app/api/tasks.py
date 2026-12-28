@@ -1,4 +1,4 @@
-"""Nhiệm vụ thưởng giờ (F1): phụ huynh giao việc, trẻ báo hoàn thành (Web hoặc Agent),
+"""Nhiệm vụ thưởng giờ: phụ huynh giao việc, trẻ báo hoàn thành (Web hoặc Agent),
 phụ huynh xác nhận -> tự động thưởng phút hôm nay qua lệnh add_time và đẩy WebSocket xuống Agent."""
 from typing import Literal
 

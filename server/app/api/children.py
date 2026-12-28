@@ -1,4 +1,4 @@
-"""Quản lý hồ sơ trẻ (1 phụ huynh : n trẻ) và tài khoản child-view để trẻ xem báo cáo + nhật ký luật (NT5)."""
+"""Quản lý hồ sơ trẻ (1 phụ huynh : n trẻ) và tài khoản child-view để trẻ xem báo cáo + nhật ký luật."""
 from datetime import datetime
 from typing import Literal
 

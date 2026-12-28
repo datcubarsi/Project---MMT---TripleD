@@ -1,4 +1,4 @@
-"""Báo cáo: phụ huynh và trẻ xem CÙNG một bộ số liệu (NT5). Xuất CSV/PDF. Xóa toàn bộ dữ liệu của một trẻ."""
+"""Báo cáo: phụ huynh và trẻ xem CÙNG một bộ số liệu. Xuất CSV/PDF. Xóa toàn bộ dữ liệu của một trẻ."""
 from datetime import date as date_type
 from typing import Literal
 

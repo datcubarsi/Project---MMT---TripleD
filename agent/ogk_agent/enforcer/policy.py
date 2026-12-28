@@ -140,7 +140,7 @@ class PolicyEnforcer:
         self._tamper_alert: dict[str, Any] | None = None
         self._subscribers: list[Callable[[dict[str, Any], int], None]] = []
 
-        # Neo đồng hồ đơn điệu (monotonic anchor) + high-water mark chống chỉnh đồng hồ hệ thống (F1)
+        # Neo đồng hồ đơn điệu (monotonic anchor) + high-water mark chống chỉnh đồng hồ hệ thống
         now_wall = datetime.now(timezone.utc)
         now_mono = time.monotonic()
         stored_skew = self.cache.get_clock_skew_sec()

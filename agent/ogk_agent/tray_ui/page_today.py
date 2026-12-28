@@ -345,7 +345,7 @@ class TodayPage(tk.Frame):
         paused_until = str(status.get("paused_until") or policy.get("paused_until") or q.get("paused_until") or "")
         if tray_suspended:
             self.lbl_pause_banner.configure(
-                text="Mất biểu tượng hoặc tín hiệu Tray — Agent tự tạm dừng giám sát (không chạy ẩn) và chỉ chạy lại khi icon hiển thị trở lại."
+                text="Mất biểu tượng hoặc tín hiệu Open Pact — Agent tự tạm dừng giám sát và chỉ chạy lại khi icon hiển thị trở lại."
             )
             self.pause_banner.pack(fill=tk.X, pady=(0, 12), before=self.hdr)
         elif parent_paused:
@@ -409,7 +409,7 @@ class TodayPage(tk.Frame):
         self.lbl_limit_right.configure(text=f"Hạn mức {format_duration(limit)}" if limit > 0 else "Chưa đặt hạn mức")
         if tray_suspended:
             bar_color = "#e11d48"
-            self.badge_remaining.set_text_and_colors("Tạm dừng (mất Tray)", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
+            self.badge_remaining.set_text_and_colors("Tạm dừng", bg_outer=th["card_bg"], bg_fill=th["rose_bg"], fg=th["rose_fg"])
         elif parent_paused:
             bar_color = th["mint_fg"]
             self.badge_remaining.set_text_and_colors("Tạm nghỉ 2h", bg_outer=th["card_bg"], bg_fill=th["mint_bg"], fg=th["mint_fg"])

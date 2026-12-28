@@ -1,4 +1,4 @@
-"""Cửa sổ minh bạch cho trẻ (NT3 & NT5) — Khung điều phối chính kết nối Local IPC và 3 trang con.
+"""Cửa sổ minh bạch cho trẻ — Khung điều phối chính kết nối Local IPC và 3 trang con.
 
 Các phần chi tiết được tách gọn theo trách nhiệm:
 - `theme.py`: bảng màu Sáng/Tối, hằng số nhãn tiếng Việt và tiện ích vẽ biểu tượng.

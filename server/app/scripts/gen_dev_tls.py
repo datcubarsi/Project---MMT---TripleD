@@ -1,4 +1,4 @@
-"""Tạo chứng chỉ TLS tự ký phục vụ chạy HTTPS (TLS 1.2+) và in mã SPKI Pin cho OGK-Agent (F5)."""
+"""Tạo chứng chỉ TLS tự ký phục vụ chạy HTTPS (TLS 1.2+) và in mã SPKI Pin cho OGK-Agent."""
 from __future__ import annotations
 
 import argparse

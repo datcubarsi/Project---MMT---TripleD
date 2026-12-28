@@ -1,5 +1,5 @@
 """Nhật ký kiểm toán: ai, lúc nào, IP nào, giá trị cũ/mới. Chỉ đọc qua API (ghi do services.audit.write_audit).
-Trẻ được xem nhật ký thay đổi luật của phụ huynh (NT5) nhưng không thấy IP hay định danh tài khoản."""
+Trẻ được xem nhật ký thay đổi luật của phụ huynh nhưng không thấy IP hay định danh tài khoản."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session

@@ -31,7 +31,7 @@ class HeartbeatIn(BaseModel):
     used_today_sec: int = Field(ge=0, le=86400)
     locked: bool = False
     agent_version: str | None = Field(None, max_length=20)
-    agent_time: datetime | None = None  # để đối chiếu lệch/chỉnh đồng hồ (M6)
+    agent_time: datetime | None = None  # để đối chiếu lệch/chỉnh đồng hồ
     tray_visible: bool | None = None
     monitoring_active: bool | None = None
     tray_reason: str | None = Field(None, max_length=64)
@@ -152,7 +152,7 @@ def heartbeat(
         at = body.agent_time.astimezone(timezone.utc).replace(tzinfo=None) if body.agent_time.tzinfo else body.agent_time
         skew = int((at - now).total_seconds())  # dương = đồng hồ máy trẻ chạy nhanh hơn server
         device.clock_skew_sec = skew
-        # F1 / M6: phát hiện chỉnh đồng hồ hệ thống (lệch >= 5 phút hoặc thay đổi đột ngột >= 2 phút)
+        # phát hiện chỉnh đồng hồ hệ thống (lệch >= 5 phút hoặc thay đổi đột ngột >= 2 phút)
         if abs(skew) >= 300 and (
             prev_skew is None or abs(prev_skew) < 300 or abs(skew - prev_skew) >= 120
         ):

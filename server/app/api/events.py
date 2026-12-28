@@ -1,4 +1,4 @@
-"""Nhận sự kiện từ agent theo lô. Lược đồ tối thiểu (NT2): từ chối mọi trường lạ; subject chỉ là tên ứng dụng/tên miền."""
+"""Nhận sự kiện từ agent theo lô. Lược đồ tối thiểu: từ chối mọi trường lạ; subject chỉ là tên ứng dụng/tên miền."""
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Literal

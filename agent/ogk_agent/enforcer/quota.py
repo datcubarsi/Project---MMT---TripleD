@@ -1,6 +1,6 @@
 """Theo dõi thời lượng sử dụng trong ngày và thực thi hạn mức (quota), lịch 7×48 và lệnh khóa/mở khóa.
 
-Tính năng (F1):
+Tính năng:
 - Đếm thời gian hoạt động thực tế (`used_today_sec`) dựa trên trạng thái khóa màn hình Windows
   (`WTSQuerySessionInformationW` / `OpenInputDesktop`) và tín hiệu tương tác Win32 (`GetLastInputInfo`,
   ngưỡng mặc định 5 phút = 300 giây) kết hợp tích lũy `time.monotonic()` để sai số < ±1 giây/giờ.

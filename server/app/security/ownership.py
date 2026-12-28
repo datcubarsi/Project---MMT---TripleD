@@ -19,7 +19,7 @@ def child_for_parent(db: Session, user: User, child_id: str) -> Child:
 
 
 def child_for_reader(db: Session, user: User, child_id: str) -> Child:
-    """Người được ĐỌC dữ liệu của trẻ: phụ huynh sở hữu, hoặc tài khoản child-view gắn đúng trẻ đó (NT5)."""
+    """Người được ĐỌC dữ liệu của trẻ: phụ huynh sở hữu, hoặc tài khoản child-view gắn đúng trẻ đó."""
     child = db.get(Child, child_id)
     if child is None:
         raise _not_found()

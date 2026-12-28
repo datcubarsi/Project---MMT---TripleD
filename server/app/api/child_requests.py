@@ -1,4 +1,4 @@
-"""Tiếng nói của trẻ (NT3): 'Xin thêm giờ' và 'Em nghĩ trang này bị chặn nhầm'.
+"""Tiếng nói của trẻ: 'Xin thêm giờ' và 'Em nghĩ trang này bị chặn nhầm'.
 Mọi yêu cầu đều được ghi nhận và có phản hồi (duyệt/từ chối) từ phụ huynh."""
 import re
 from typing import Literal

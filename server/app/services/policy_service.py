@@ -1,4 +1,4 @@
-"""Lược đồ và logic chính sách: mặc định cho trẻ 6-11 tuổi, kiểm tra hợp lệ, danh sách miễn chặn (NT6)."""
+"""Lược đồ và logic chính sách: mặc định cho trẻ 6-11 tuổi, kiểm tra hợp lệ, danh sách miễn chặn."""
 import json
 import logging
 import re
@@ -37,7 +37,7 @@ _HOST = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$")
 _APP = re.compile(r"^[A-Za-z0-9._ \-]{1,100}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 
-# NT6: luôn được phép, không ai (kể cả phụ huynh) chặn được. Cần đối chiếu lại tên miền thực tế trước khi nộp
+#luôn được phép, không ai (kể cả phụ huynh) chặn được. Cần đối chiếu lại tên miền thực tế trước khi nộp
 # và thêm cổng thông tin trường học qua biến môi trường OGK_ALWAYS_ALLOWED.
 _BUILTIN_ALWAYS_ALLOWED = (
     "tongdai111.vn",

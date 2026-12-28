@@ -39,10 +39,6 @@ def redirect_with_error(path: str, message: str) -> RedirectResponse:
     """URL-encode thông báo tiếng Việt để tránh lỗi latin-1 trong HTTP Location header."""
     return RedirectResponse(f"{path}?error={quote(message)}", status_code=303)
 
-
-# ==============================================================================
-# IN-MEMORY DEMO STORE (Thay bằng SQLite repository trong module data/ của bạn)
-# ==============================================================================
 PRESET_LABELS = {"strict": "Chặt chẽ", "balanced": "Cân bằng", "guided": "Nới dần"}
 
 

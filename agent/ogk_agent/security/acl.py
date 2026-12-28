@@ -1,4 +1,4 @@
-"""Thiết lập danh sách điều khiển truy cập (ACL) an toàn trên Windows cho thư mục dữ liệu Agent (F5)."""
+"""Thiết lập danh sách điều khiển truy cập (ACL) an toàn trên Windows cho thư mục dữ liệu Agent."""
 from __future__ import annotations
 
 import logging

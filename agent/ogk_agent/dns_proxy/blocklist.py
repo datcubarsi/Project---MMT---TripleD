@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 log = logging.getLogger("ogk_agent.blocklist")
 
-# NT6: Miễn chặn vĩnh viễn (phòng thủ nhiều lớp — khớp server/app/services/policy_service.py)
+# Miễn chặn vĩnh viễn 
 MANDATORY_ALWAYS_ALLOWED: frozenset[str] = frozenset(
     {
         "tongdai111.vn",
@@ -194,7 +194,7 @@ class BlocklistManager:
         with self._lock:
             category = self.categorize(dom)
 
-            # 1. NT6: Danh sách miễn chặn vĩnh viễn có ưu tiên tuyệt đối
+            # 1. Danh sách miễn chặn vĩnh viễn có ưu tiên tuyệt đối
             if self._matches_any(dom, set(MANDATORY_ALWAYS_ALLOWED) | self._csv_always_allow):
                 return DomainDecision(action="allow", reason="mandatory_allow", category=category)
 
@@ -206,7 +206,7 @@ class BlocklistManager:
             if self._matches_any(dom, self._blocked_domains):
                 return DomainDecision(action="block", reason="blocked_domain", category=category)
 
-            # 4. Ngoại lệ cho phép của phụ huynh (kể cả trang từng bị chặn theo danh mục nhưng đã duyệt false_block)
+            # 4. Ngoại lệ cho phép của phụ huynh (kể cả trang từng bị chặn theo danh mục)
             if self._matches_any(dom, self._custom_allowed_domains):
                 return DomainDecision(action="allow", reason="allowed_domain", category=category)
 

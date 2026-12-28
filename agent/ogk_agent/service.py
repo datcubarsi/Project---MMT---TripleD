@@ -413,7 +413,7 @@ class AgentRuntime:
         if self._tray_suspended != was:
             if self._tray_suspended:
                 log.warning(
-                    "Mất biểu tượng hoặc tín hiệu Tray UI (%s) -> TỰ TẠM DỪNG GIÁM SÁT (không chạy ẩn).",
+                    "Mất biểu tượng hoặc tín hiệu Open Pact (%s) -> TỰ TẠM DỪNG GIÁM SÁT.",
                     reason or "tray_lost",
                 )
                 self.push_notification(

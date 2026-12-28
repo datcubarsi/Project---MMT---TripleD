@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Sinh toàn bộ bộ dữ liệu an toàn cho OpenGuard Kids trong thư mục data/
-và tự động kiểm định các tiêu chí đầu vào (F2, NT6, Phụ lục).
+và tự động kiểm định các tiêu chí đầu vào.
 """
 
 import csv
@@ -270,7 +270,7 @@ DOH_ENDPOINTS = [
 ]
 
 # ==============================================================================
-# 3. BỘ MIỀN KIỂM THỬ AN TOÀN (PHỤ LỤC: 60 MIỀN + BỘ ĐO F2: 50 MIỀN CHẶN)
+# 3. BỘ MIỀN KIỂM THỬ AN TOÀN
 # ==============================================================================
 
 TEST_EDUCATION_20 = [
