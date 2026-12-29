@@ -5,850 +5,6 @@ Tài liệu này tổng hợp toàn bộ các cuộc hội thoại trao đổi t
 
 ---
 
-## Cuộc hội thoại 1 — Báo cáo Server (`server/app/services/report.py`, `server/app/api/reports.py`)
-
-**Prompt:**
-hãy thiết kế phần `report` trong `server/app/services/` theo đúng khung và quy ước giống `audit.py`, `policy_signer.py`. Trước khi code cho mình hỏi luôn: ở hệ thống mình thì báo cáo nằm ở tầng `services/` khác gì với `api/reports.py`, và nên tách thành folder `report/` hay gom chung vào 1 file `report.py`?
-
-**Câu trả lời:**
-Để giữ kiến trúc server sạch và thống nhất với `audit.py` và `policy_signer.py`, trước tiên cần tách rõ ranh giới **2 tầng**:
-
-| Tầng | File | Trách nhiệm |
-| :--- | :--- | :--- |
-| **API Layer** | `server/app/api/reports.py` | Nhận HTTP request (`GET /reports/children/{child_id}/summary`, `export.csv`, `export.pdf`), kiểm tra đăng nhập/vai trò (`parent`, `child-view`), kiểm tra quyền sở hữu chống IDOR (`child_for_reader`), ghi `AuditLog` (`report.export`) và trả `Response`. |
-| **Service Layer** | `server/app/services/report.py` | Thuần nghiệp vụ tổng hợp số liệu từ DB (`build_summary`), tính khung ngày (`date_range`) và kết xuất định dạng (`render_csv`, `render_pdf`). Không dính tới HTTP request hay cookie. |
-
-Về tổ chức thư mục:
-- Nếu tách folder `report/` + `__init__.py` lúc này sẽ thừa cấu trúc vì toàn bộ logic báo cáo chỉ gồm **3 khối gắn chặt với nhau** (tổng hợp số liệu, xuất CSV, xuất PDF).
-- Nên gom gọn thành **1 file duy nhất `server/app/services/report.py`** cho đồng bộ với `audit.py` và `policy_signer.py`:
-
-```text
-server/app/services/
-├── __init__.py
-├── audit.py
-├── policy_signer.py
-└── report.py
-```
-
-**Prompt:**
-oke bỏ folder, gộp 1 file `report.py` luôn. Nhưng mà trong hệ thống mình có nguyên tắc minh bạch hai chiều (NT5) là phụ huynh với trẻ xem cùng số liệu, với lại dữ liệu sự kiện lưu theo `Child` và `Event` chứ không phải gom chung kiểu `User` đơn giản. Vậy `report.py` nên thiết kế hàm và truy vấn thế nào cho chuẩn kiến trúc?
-
-**Câu trả lời:**
-Đúng trọng tâm kiến trúc rồi. Thay vì viết hàm nhận list thô rồi lọc lại bằng vòng lặp Python (sẽ rất chậm khi `events` lên hàng chục nghìn dòng), `report.py` nên nhận trực tiếp `db: Session` và đối tượng `child: Child` đã qua kiểm tra quyền ở tầng API, rồi **đẩy việc tổng hợp xuống SQL (`SUM`, `COUNT`, `GROUP BY`)**:
-
-1. **Quan hệ dữ liệu chuẩn của Server:**
-   ```text
-   User (parent) ── 1:n ──► Child ── 1:m ──► Device ── 1:k ──► Event
-                                  └────────► ChildRequest
-   ```
-   - Vì bảng `events` có sẵn cột `child_id` và **composite index `ix_events_child_ts(child_id, ts)`**, báo cáo theo từng trẻ truy vấn thẳng trên `Event.child_id == child.id` mà không cần `JOIN` qua bảng `devices`.
-2. **Thiết kế 4 hàm cốt lõi trong `server/app/services/report.py`:**
-   - `date_range(range_, end)`: chuẩn hóa khung xem theo ngày (`day`) hoặc 7 ngày (`week`).
-   - `build_summary(db, child, start, end)`:
-     - Lọc theo **khoảng nửa mở `[lo, hi)`** (`Event.ts >= start 00:00` và `Event.ts < (end + 1 day) 00:00`) để không bao giờ tính trùng sự kiện rơi đúng mốc `00:00:00`.
-     - Tính tổng thời lượng theo ngày và **Top 10 ứng dụng** từ `SUM(Event.duration_sec)` của sự kiện `type == "app_stop"`.
-     - Tính **Top 10 tên miền** từ `COUNT(Event.id)` của `type == "domain_query"` (chỉ tên miền, không có URL đầy đủ theo NT2).
-     - Đếm số lần bị chặn (`blocked_app`, `blocked_domain`) và lấy danh sách `ChildRequest` trong cùng khoảng thời gian.
-     - Trả về **1 cấu trúc JSON duy nhất** dùng chung cho cả màn hình Phụ huynh và màn hình `child-view` (đảm bảo **NT5**).
-   - `render_csv(summary)`: xuất CSV có hàm `_safe()` chèn dấu `'` đầu ô nếu bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r` để **chống CSV Injection** (vì tên app/domain đến từ máy trẻ không được tin tưởng).
-   - `render_pdf(summary)`: xuất PDF bằng `reportlab`, tự dò font TTF hỗ trợ tiếng Việt (`OGK_PDF_FONT`, `DejaVuSans.ttf`, `arial.ttf`) và có cơ chế fallback `_ascii()` bỏ dấu nếu máy chạy thiếu font.
-
-**Prompt:**
-hãy code khung chuẩn của `server/app/services/report.py` theo thiết kế trên đi, ghi rõ quy ước thời gian với đơn vị luôn.
-
-**Câu trả lời:**
-```python
-"""Tổng hợp báo cáo cho phụ huynh và trẻ (cùng một bộ số liệu, NT5), xuất CSV/PDF.
-Quy ước: ngày tính theo UTC naive. Thời lượng ứng dụng = tổng duration_sec (giây) của app_stop;
-top tên miền = số lượt domain_query; lượt chặn = blocked_app + blocked_domain."""
-import csv
-import io
-from datetime import date, datetime, timedelta, timezone
-from sqlalchemy import desc, func, select
-from sqlalchemy.orm import Session
-
-from app.models.child import Child
-from app.models.command import ChildRequest
-from app.models.event import Event
-
-BLOCK_TYPES = ("blocked_app", "blocked_domain")
-
-
-def date_range(range_: str, end: date) -> tuple[date, date]:
-    return (end, end) if range_ == "day" else (end - timedelta(days=6), end)
-
-
-def build_summary(db: Session, child: Child, start: date, end: date) -> dict:
-    lo = datetime.combine(start, datetime.min.time())
-    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
-    in_range = (Event.child_id == child.id, Event.ts >= lo, Event.ts < hi)
-
-    # 1. Tổng thời lượng theo từng ngày (điền 0 cho ngày không có sự kiện)
-    day_col = func.date(Event.ts)
-    per_day = {
-        str(d): int(s or 0)
-        for d, s in db.execute(
-            select(day_col, func.sum(Event.duration_sec))
-            .where(*in_range, Event.type == "app_stop")
-            .group_by(day_col)
-        )
-    }
-    daily, cur = [], start
-    while cur <= end:
-        sec = per_day.get(cur.isoformat(), 0)
-        daily.append({"date": cur.isoformat(), "seconds": sec, "minutes": round(sec / 60, 1)})
-        cur += timedelta(days=1)
-
-    # 2. Top 10 ứng dụng & Top 10 tên miền & Số lượt chặn & Yêu cầu của trẻ
-    total = func.sum(Event.duration_sec)
-    top_apps = [
-        {"name": n, "seconds": int(s or 0), "minutes": round((s or 0) / 60, 1)}
-        for n, s in db.execute(
-            select(Event.subject, total)
-            .where(*in_range, Event.type == "app_stop")
-            .group_by(Event.subject).order_by(desc(total)).limit(10)
-        )
-    ]
-    queries = func.count(Event.id)
-    top_domains = [
-        {"name": n, "queries": int(c)}
-        for n, c in db.execute(
-            select(Event.subject, queries)
-            .where(*in_range, Event.type == "domain_query")
-            .group_by(Event.subject).order_by(desc(queries)).limit(10)
-        )
-    ]
-    blocks = {
-        t: int(c) for t, c in db.execute(
-            select(Event.type, queries)
-            .where(*in_range, Event.type.in_(BLOCK_TYPES))
-            .group_by(Event.type)
-        )
-    }
-    reqs = db.scalars(
-        select(ChildRequest)
-        .where(ChildRequest.child_id == child.id, ChildRequest.created_at >= lo, ChildRequest.created_at < hi)
-        .order_by(desc(ChildRequest.created_at)).limit(50)
-    ).all()
-
-    return {
-        "child": {"id": child.id, "display_name": child.display_name},
-        "range": {"start": start.isoformat(), "end": end.isoformat()},
-        "daily": daily,
-        "total_minutes": round(sum(d["seconds"] for d in daily) / 60, 1),
-        "top_apps": top_apps,
-        "top_domains": top_domains,
-        "blocks": {
-            "total": sum(blocks.values()),
-            "apps": blocks.get("blocked_app", 0),
-            "domains": blocks.get("blocked_domain", 0),
-        },
-        "requests": [
-            {"id": r.id, "type": r.type, "subject": r.subject, "minutes": r.minutes,
-             "status": r.status, "created_at": r.created_at.isoformat() + "Z"}
-            for r in reqs
-        ],
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-    }
-
-
-def _safe(cell) -> str:
-    """Chống CSV injection cho dữ liệu đến từ máy trẻ."""
-    s = str(cell)
-    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
-```
-
-*(Phần `render_csv()` và `render_pdf()` dùng trực tiếp dict trả về từ `build_summary()` để đảm bảo số liệu trên Web, CSV và PDF luôn khớp 100%.)*
-
----
-
-## Cuộc hội thoại 2 — Tích hợp Báo cáo & Vòng đời dữ liệu (`report.py`, `Retention_job.py`)
-
-**Prompt:**
-z khi tích hợp `report.py` vào `api/reports.py` và chạy thật với toàn bộ server thì có cần lưu ý gì về bảo mật, hiệu năng hay dữ liệu ko?
-
-**Câu trả lời:**
-Có **6 điểm kiến trúc quan trọng** bạn cần chốt chặt khi nối `report.py` với phần còn lại của server:
-
-1. **Lọc quyền sở hữu (chống IDOR) đặt ở `security/ownership.py`, không đặt trong `report.py`:**
-   - Endpoint `summary`, `export.csv`, `export.pdf` phải đi qua `child_for_reader(db, user, child_id)`.
-   - Nếu phụ huynh A cố gọi `/reports/children/{child_B}/summary` hoặc tài khoản `child-view` cố xem của trẻ khác, server trả **`404 Not Found`** (không trả `403` để tránh lộ ID đó có tồn tại trong hệ thống).
-2. **Bảo vệ dữ liệu nhạy cảm ngay ở tầng Model (`Child.display_name`):**
-   - Trong `models/child.py`, `display_name` chỉ lưu biệt danh (không họ tên thật/ngày sinh/ảnh) và được bọc bằng kiểu `EncryptedString` (mã hóa AES-GCM trong DB), nên khi `report.py` đọc `child.display_name`, SQLAlchemy tự giải mã trong RAM mà file `.db` trên ổ đĩa vẫn ở dạng mã hóa.
-3. **Thống nhất múi giờ & mốc thời gian toàn hệ thống (`utcnow()`):**
-   - SQLite không lưu `tzinfo`, nên toàn bộ `Event.ts`, `ChildRequest.created_at` đều chuẩn hóa về **UTC naive** qua `app.db.utcnow()`.
-   - Khoảng lọc `[lo, hi)` tránh đếm trùng biên ngày; khi trả JSON mới gắn hậu tố `"Z"` để frontend quy đổi về giờ địa phương (`UTC+7`).
-4. **Hiệu năng truy vấn & Index:**
-   - Bảng `events` phình rất nhanh theo thời gian. Phải giữ composite index `ix_events_child_ts (child_id, ts)` và chỉ tổng hợp bằng SQL `GROUP BY` thay vì load toàn bộ bản ghi `Event` lên RAM.
-5. **Chống CSV Injection & Ghi nhận kiểm toán xuất báo cáo:**
-   - Mọi ô `subject` từ máy trẻ đều đi qua `_safe()` trước khi ghi CSV.
-   - Mỗi lần xuất `export.csv` hoặc `export.pdf` phải ghi `AuditLog` (`action="report.export"`) để phụ huynh lẫn hệ thống biết ai đã trích xuất dữ liệu lúc nào.
-6. **Quyền xóa toàn bộ dữ liệu (`DELETE /reports/children/{child_id}/data`):**
-   - Không chỉ xóa bảng `Event`, `ChildRequest`, `Command` trên Server mà còn phải cập nhật mốc `child.data_purged_at = now` và đẩy thông điệp **`purge_cache`** qua WebSocket xuống Agent (nếu Agent offline thì sẽ nhận mốc `purge_before` ở nhịp Heartbeat kế tiếp) để xóa luôn bộ đệm cục bộ trên máy trẻ.
-
-| Vấn đề | Tầng chịu trách nhiệm |
-| :--- | :--- |
-| Chống IDOR & quyền `parent` / `child-view` | `security/ownership.py` + `security/deps.py` |
-| Index truy vấn & mã hóa trường nhạy cảm | `models/event.py` + `models/child.py` |
-| Tổng hợp số liệu `[lo, hi)`, CSV Injection, PDF | `services/report.py` |
-| Ghi `AuditLog` & quản lý `db.commit()` | `api/reports.py` |
-| Xóa dữ liệu theo vòng đời & xóa theo yêu cầu | `services/Retention_job.py` |
-
-**Prompt:**
-oke rõ rành mạch các tầng rồi. Vậy xong `report.py` thì mục tiếp theo trong `server/app/services/` là gì, và nó gắn với tính năng xóa dữ liệu lúc nãy thế nào?
-
-**Câu trả lời:**
-Mục tiếp theo chính là **`Retention_job.py`** — module quản lý **vòng đời dữ liệu (Data Retention & Right to Erasure)** của server.
-
-```text
-server/app/services/
-├── __init__.py
-├── audit.py
-├── policy_signer.py
-├── report.py
-└── Retention_job.py   ◄── Tiếp theo
-```
-
-Nó đảm nhận **2 luồng song song**:
-1. **Dọn dẹp tự động định kỳ (`run_once` + `retention_loop`):**
-   - Chạy nền mỗi **24 giờ** (`retention_interval_hours`), xóa `Event`, `ChildRequest`, `Command` cũ hơn **90 ngày** (`retention_days`), đồng thời dọn `AuthSession` hết hạn, `DeviceToken` hết hạn/đã `revoked`, và `EnrollCode` quá hạn hơn 1 ngày.
-   - Giữ lại `AuditLog` theo chính sách kiểm toán riêng để không mất dấu vết thay đổi bảo mật.
-2. **Xóa dữ liệu tức thì theo yêu cầu (`delete_child_data`):**
-   - Được `api/reports.py` (`DELETE /reports/children/{child_id}/data`) gọi trực tiếp.
-   - Hàm chỉ thực hiện `DELETE` các bảng dữ liệu hành vi của trẻ đó và trả về số dòng đã xóa, **không tự `commit()`** để tầng API ghi `AuditLog` (`data.delete_all`), cập nhật `child.data_purged_at` và `commit()` nguyên tử cùng một lúc.
-
----
-
-## Cuộc hội thoại 3 — Tác vụ nền, Vòng đời Server & SQLite (`Retention_job.py`, `main.py`, `db.py`)
-
-**Prompt:**
-cho mình hỏi sâu chỗ `retention_loop` trong `Retention_job.py`: mình chạy thẳng nó trong FastAPI hay phải tách ra service cron riêng? Với lại SQLite chạy song song vừa API vừa job xóa nền vậy có hay bị lỗi `database is locked` ko?
-
-**Câu trả lời:**
-Ở kiến trúc `OGK-Server`, ta gắn `retention_loop()` vào **`lifespan` của FastAPI** (`asyncio.create_task(retention_loop())` trong `server/app/main.py` và `task.cancel()` khi shutdown) để hệ thống tự vận hành gọn trong 1 tiến trình mà không cần cài thêm Redis/Celery hay Windows Task Scheduler phụ thuộc ngoài.
-
-Để không làm đơ server và hạn chế tối đa `database is locked`, có **3 kỹ thuật bắt buộc**:
-
-1. **Đẩy truy vấn DB sync sang threadpool (`run_in_threadpool`):**
-   - Vì SQLAlchemy trong dự án là sync, nếu chạy trực tiếp trong `async def retention_loop()` sẽ block toàn bộ event loop (làm treo cả WebSocket lẫn các API khác).
-   - Phải gọi `await run_in_threadpool(_job)` và bọc `try...except Exception` để 1 lần lỗi DB không làm chết vĩnh viễn vòng lặp nền.
-2. **Bật chế độ WAL và Foreign Keys ngay khi mở kết nối SQLite (`server/app/db.py`):**
-   - `PRAGMA journal_mode=WAL`: cho phép **nhiều luồng đọc đồng thời với 1 luồng ghi**, cực kỳ quan trọng khi Dashboard đang xem báo cáo, Agent đang gửi Heartbeat và Retention Job đang dọn dữ liệu.
-   - `PRAGMA foreign_keys=ON`: SQLite mặc định tắt kiểm tra khóa ngoại; bật lên để `ON DELETE CASCADE` dọn sạch bảng con khi xóa `Child` hoặc `Device`.
-3. **Thứ tự khởi động và Middleware trong `server/app/main.py`:**
-   - Khi khởi động (`lifespan`): tự chạy `Base.metadata.create_all(engine)`, kiểm tra migration cột mới, tự động `seal_policy()` cho các bản ghi policy cũ chưa có chữ ký HMAC, rồi mới bật `retention_loop()`.
-   - Ở tầng HTTP middleware: gắn `security_headers` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `HSTS`) **trước** rồi mới gắn `CORSMiddleware` **sau**, để CORS nằm ngoài cùng và mọi response lỗi vẫn có đủ CORS header.
-
----
-
-## Cuộc hội thoại 4 — Giao tiếp thời gian thực Server ↔ Agent (`ws/devices.py`, `ws_manager.py`, `commands.py`, `events.py`)
-
-**Prompt:**
-mình sang phần giao tiếp giữa Server với Agent đi. Tại sao kiến trúc hệ thống lại dùng song song cả **WebSocket (`/ws/device`)** lẫn **Heartbeat 60 giây (`POST /heartbeat`)**? Mà nếu phụ huynh bấm "Khóa máy" ngay lúc mạng chập chờn hoặc Agent gửi ACK về cực nhanh thì Server xử lý sao để không bị mất lệnh hay sai trạng thái?
-
-**Câu trả lời:**
-Đây là mô hình **Hybrid Push + Pull**:
-- **WebSocket (`/ws/device`)** giải quyết độ trễ thấp (**< 5 giây**): đẩy ngay lệnh khẩn (`lock`, `unlock`, `add_time`), báo `policy_changed`, `revoked`, `purge_cache`, hoặc `sync_now`.
-- **Heartbeat 60s (`POST /heartbeat`)** giải quyết độ tin cậy: đồng bộ trạng thái thiết bị (`used_today_sec`, `locked`, `policy_version`, `tray_visible`, `agent_time`), phát hiện lệch giờ và **kéo lại mọi lệnh chưa nhận** nếu WebSocket bị rớt.
-
-**Cách Server chống mất lệnh & chống Race Condition (`commands.py` + `ws_manager.py`):**
-
-1. **Mọi lệnh đều lưu bền vững vào bảng `Command` trước (`status = "pending"`, `TTL = 60 phút`):**
-   - Trong `create_and_push()`: **bắt buộc `db.commit()` TRƯỚC khi đẩy WebSocket**.
-   - Nếu đẩy WS trước khi commit, Agent nhận lệnh và gọi `ack` sau vài ms sẽ không thấy bản ghi trong DB hoặc bị ghi đè ngược trạng thái.
-2. **Cầu nối Sync ↔ Async (`ws_manager.py`):**
-   - Endpoint REST chạy ở worker thread (sync), còn WebSocket nằm ở event loop chính (async). Hàm `push_from_sync()` dùng `anyio.from_thread.run(manager.push, ...)` để đẩy JSON sang đúng kết nối WS của `device_id`.
-3. **Cập nhật trạng thái có điều kiện:**
-   - Sau khi push thành công, chỉ chuyển sang `delivered` bằng câu lệnh có điều kiện `WHERE id = cmd.id AND status = 'pending'`. Nếu Agent đã kịp gửi `ack`, trạng thái `acked` sẽ được bảo toàn.
-4. **Cơ chế gửi lại khi online lại:**
-   - Khi Agent kết nối lại `/ws/device` (xác thực qua header `Authorization: Bearer`, không đặt token lên query string tránh lộ log) hoặc gọi `/heartbeat`, server tự động xả danh sách lệnh `pending`/`delivered` còn hạn 60 phút xuống.
-5. **Giới hạn mở rộng cần biết rõ:**
-   - `ConnectionManager` đang lưu map `{device_id: WebSocket}` trong RAM của 1 tiến trình server. Nếu scale lên nhiều worker/instance phía sau Load Balancer, cần thay bằng **Redis Pub/Sub**.
-
-**Prompt:**
-còn bên nhận sự kiện `POST /events/batch` thì sao? Máy trẻ mất mạng cả ngày xong kết nối lại đẩy hàng trăm event theo từng lô 500 cái, nếu mạng lag Agent retry lại cùng 1 lô thì Server chống trùng kiểu gì?
-
-**Câu trả lời:**
-Endpoint `POST /events/batch` (`server/app/api/events.py`) được thiết kế theo cơ chế **Idempotent Batch Ingestion**:
-- **Khóa chống trùng (`event_id` UNIQUE):** Server truy vấn trước các `event_id` đã tồn tại trong DB và loại cả trùng lặp trong cùng 1 lô.
-- **Chống Race Condition bằng Savepoint (`db.begin_nested()`):** Nếu 2 request retry đập vào server cùng lúc vượt qua bước check ban đầu và gặp `IntegrityError` lúc `commit()`, server `rollback()` và rơi về chế độ chèn từng dòng trong savepoint riêng — dòng trùng đếm vào `duplicates`, dòng mới vẫn lưu thành công.
-- **Lọc bảo mật & quyền riêng tư ngay ở cổng vào:**
-  - Chặn giả mạo thiết bị (`e.device_id != device.id` hoặc `e.child_id != device.child_id` → `403`).
-  - `extra="forbid"` + regex `_SUBJECT` chặn mọi ký tự URL (`/ ? # : @ =`) để bảo đảm **NT2** (không bao giờ lưu URL đầy đủ).
-  - Từ chối sự kiện có `ts` ở tương lai quá **10 phút** (`events_max_future_min`).
-
----
-
-## Cuộc hội thoại 5 — Chính sách, HMAC, Bảo mật & Minh bạch (`policy_service.py`, `auth.py`, `enroll.py`, `child_requests.py`)
-
-**Prompt:**
-sang phần lõi bảo mật của Server đi: tại sao Policy vừa ký HMAC theo `device_id` gửi cho Agent, lại vừa phải ký thêm 1 lớp HMAC riêng trong DB? Nếu có người mở thẳng file `openpact.db` sửa giờ chơi thì hệ thống phản ứng ra sao?
-
-**Câu trả lời:**
-Vì TLS chỉ bảo vệ dữ liệu trên đường truyền, còn hệ thống cần bảo vệ **tính toàn vẹn ở cả 2 đầu lưu trữ (at-rest)**:
-1. **`sign_policy(device_id, ...)`** (dẫn xuất khóa từ `master_key` + `"policy-signing-v1:" + device_id`): chống sửa file cache `agent_cache.db` hoặc giả mạo gói tin trên máy trẻ.
-2. **`sign_db_policy(...)`** (dẫn xuất khóa riêng với `"policy-db-signing-v1"`): chống sửa lén trực tiếp file `openpact.db` trên server mà bỏ qua API/AuditLog.
-
-**Khi phát hiện file `openpact.db` bị sửa trái phép (`verify_and_audit_policy`):**
-- Server **không bao giờ ký lại hoặc gửi dữ liệu bị sửa** xuống Agent.
-- Tự động phục hồi bản hợp lệ gần nhất theo chuỗi fallback: `signed_snapshot` (đã xác thực lại HMAC) → `AuditLog` (`policy.update` gần nhất) → `default_policy_data(age_group)`.
-- Tính `policy_tamper_hash` để chỉ ghi 1 dòng `AuditLog` (`policy.tamper_detected`, kèm diff từng trường bị sửa) cho mỗi trạng thái giả mạo mới (tránh spam log mỗi 60s).
-- Dashboard hiện banner cảnh báo đỏ, còn `GET /policy/device` trả cờ `tampered: true` kèm `signature: ""` để Agent từ chối ghi đè.
-
-**Prompt:**
-còn về phân quyền, xác thực 2 đầu (Web với Agent), ghép đôi thiết bị và mấy cơ chế chống qua mặt như lùi đồng hồ hay ẩn icon Tray thì Server đang tổ chức tổng thể thế nào?
-
-**Câu trả lời:**
-Bạn có thể hình dung toàn bộ kiến trúc bảo mật & tính năng đồng hành của `OGK-Server` qua **4 trụ cột**:
-
-1. **Xác thực tách biệt 2 đầu (`auth.py`, `deps.py`, `devices_auth.py`):**
-   - **Web (Phụ huynh & `child-view`):** Server-side Session Cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, TTL 12h) + bắt buộc header `X-CSRF-Token` cho mọi thao tác ghi; mật khẩu băm **Argon2id** (≥ 10 ký tự), khóa 15 phút sau 5 lần sai, dùng `burn_time()` chống timing attack dò email, hỗ trợ **2FA TOTP**.
-   - **Agent:** Cặp `access_token` (15 phút) + `refresh_token` (30 ngày, **xoay vòng 1 lần dùng**) lưu dưới dạng hash SHA-256 trong `device_tokens` để thu hồi tức thì.
-2. **Ghép đôi an toàn & Cài lại thiết bị (`enroll.py`):**
-   - Mã 8 ký tự (bỏ `O/0/I/1`), hạn 10 phút, đánh dấu `used_at` bằng câu SQL nguyên tử (`WHERE used_at IS NULL`) chống 2 máy claim cùng lúc.
-   - Cài lại trên cùng 1 máy (`fingerprint_hash`) sẽ tự động `revoked` thiết bị & token cũ; trao `device_key` đúng 1 lần qua TLS để Agent lưu bằng Windows DPAPI.
-   - Gỡ cài đặt hợp pháp (`POST /enroll/uninstall`) bắt buộc xác thực đúng mật khẩu phụ huynh và ghi `AuditLog`.
-3. **Bất biến Policy & 4 nhóm tuổi (`policy_service.py`):**
-   - Giữ cứng danh sách **10 tên miền miễn chặn NT6** (tổng đài 111, cổng giáo dục/y tế...) — vừa chặn `422` lúc phụ huynh cấu hình sai, vừa tự gộp lại ở `effective_data()` trước khi gửi Agent.
-   - Hỗ trợ 4 preset độ tuổi (`6-8`, `9-11`, `12-14`, `15-17`), lưới lịch `7×48`, chế độ tạm nghỉ `pause`, và quy tắc `offline: fail_closed` (mặc định 3 ngày) để tránh rút mạng lách giới hạn.
-4. **Minh bạch hai chiều & Phát hiện can thiệp (`child_requests.py`, `commands.py`):**
-   - **NT3 (`ChildRequest`):** Trẻ gửi yêu cầu `more_time` hoặc `false_block` (tối đa 5 yêu cầu chờ/máy). Khi phụ huynh duyệt, server tự động đẩy lệnh `add_time` hoặc tự mở khóa domain + tăng version policy + đẩy `policy_changed`.
-   - **Chống chỉnh đồng hồ (`clock_tamper`):** Ở mỗi Heartbeat, server đo `clock_skew_sec = agent_time - server_time`; nếu lệch `>= 5 phút` (hoặc nhảy đột ngột `>= 2 phút`), tự ghi `AuditLog` (`device.clock_tamper`) và tạo `Event(type="clock_tamper")`.
-   - **Chống giám sát ẩn (`tray_visible`):** Khi Agent báo mất biểu tượng Tray (`device.tray_lost`), server ghi log báo phụ huynh biết giám sát đã tự tạm dừng cho tới khi Tray được khôi phục (`device.tray_restored`).
-
----
-
-## Cuộc hội thoại 6 — Bảo mật Server (`server/app/security/passwords.py`, `server/app/security/crypto.py`)
-
-**Prompt:**
-```python
-def burn_time(password: str) -> None:
-    _ctx.verify(password, _DUMMY_HASH)
-```
-cái chỗ hàm burntime này có tác dụng gì trong project này, nói cơ chế của nó
-
-**Câu trả lời:**
-Trong project OGK, hàm `burn_time()` có nhiệm vụ chống dò tìm email thông qua thời gian phản hồi của API đăng nhập (Timing Attack).
-
-Để hiểu cơ chế, hãy xét một tình huống thực tế.
-
-### 1. Vấn đề mà `burn_time()` giải quyết
-Giả sử database của OGK có 2 tài khoản:
-
-- `user1@gmail.com`
-- `user2@gmail.com`
-
-Một attacker muốn biết email nào đã đăng ký trong hệ thống.
-
-Họ thử đăng nhập bằng email và password bất kỳ.
-
-Nếu code không có `burn_time()`, luồng xử lý có thể như sau:
-
-**Trường hợp A: Email tồn tại**
-
-```text
-Nhận request
-    |
-    v
-Tìm thấy user trong database
-    |
-    v
-Lấy password_hash
-    |
-    v
-Chạy Argon2 để verify password
-    |
-    v
-Sai password
-    |
-    v
-Trả response
-```
-
-Thời gian xử lý: Ví dụ `200ms`.
-
-**Trường hợp B: Email không tồn tại**
-
-```text
-Nhận request
-    |
-    v
-Tìm user trong database
-    |
-    v
-Không tìm thấy user
-    |
-    v
-Trả response ngay
-```
-
-Thời gian xử lý: Ví dụ `2ms`.
-
-**Thời gian phản hồi khi chưa có `burn_time()`**
-- Email tồn tại: `200ms`
-- Email không tồn tại: `2ms`
-
-Có thể bị khai thác: Attacker có thể dựa vào chênh lệch thời gian để suy đoán email có tồn tại hay không.
-
-### 2. Cơ chế của `burn_time()`
-Đây là code của bạn:
-
-```python
-def burn_time(password: str) -> None:
-    _ctx.verify(password, _DUMMY_HASH)
-```
-
-Trước đó, project đã tạo:
-
-```python
-_DUMMY_HASH = _ctx.hash(
-    "ogk-dummy-password-for-timing"
-)
-```
-
-Có hai thành phần:
-- `_DUMMY_HASH`: Một password hash giả được tạo trước.
-- `burn_time()`: Thực hiện xác minh password với hash giả để tiêu tốn thời gian tính toán.
-
-**Cách nó hoạt động**
-
-Giả sử attacker nhập:
-- Email: `unknown@gmail.com`
-- Password: `abc123`
-
-Hệ thống không tìm thấy email trong database.
-
-Thay vì trả response ngay, hệ thống gọi:
-
-```python
-burn_time("abc123")
-```
-
-Bên trong hàm:
-
-```python
-_ctx.verify("abc123", _DUMMY_HASH)
-```
-
-Argon2 sẽ thực hiện quá trình xác minh:
-- Đọc salt và tham số từ `_DUMMY_HASH`.
-- Cấp phát bộ nhớ theo cấu hình Argon2.
-- Tính toán hash dựa trên password `abc123`.
-- So sánh kết quả với hash giả.
-- Trả về `False` vì password không khớp.
-
-Điểm quan trọng: Dù kết quả là `False`, Argon2 vẫn phải thực hiện quá trình tính toán tốn RAM và thời gian.
-
-Nó không dừng ngay khi biết password sai.
-
-### 3. So sánh trước và sau khi có `burn_time()`
-
-**Trước khi có `burn_time()`**
-- Email tồn tại: `200ms` — Tìm user → Argon2 verify → Trả response
-- Email không tồn tại: `2ms` — Tìm user → Trả response ngay
-
-**Sau khi có `burn_time()`**
-- Email tồn tại: `~200ms` — Tìm user → Argon2 verify → Trả response
-- Email không tồn tại: `~200ms` — Tìm user → Argon2 verify giả (`burn_time`) → Trả response
-
-Thời gian chỉ mang tính minh họa. Thực tế không nhất thiết bằng nhau hoàn toàn.
-Như vậy, attacker khó phân biệt hai trường hợp thông qua thời gian phản hồi.
-
-### 4. Trong project OGK, nên sử dụng như thế nào?
-Ví dụ trong `auth.py`, phần xử lý login có thể được viết như sau:
-
-```python
-user = db.query(User).filter(
-    User.email == email
-).first()
-
-if user is None:
-    burn_time(password)
-    raise HTTPException(
-        status_code=401,
-        detail="Email hoặc mật khẩu không chính xác"
-    )
-
-if not verify_password(password, user.password_hash):
-    raise HTTPException(
-        status_code=401,
-        detail="Email hoặc mật khẩu không chính xác"
-    )
-```
-
-Ở đây có hai nhánh:
-- Không tìm thấy user: chạy `burn_time()`.
-- Tìm thấy user: chạy `verify_password()`.
-
-Cả hai đều thực hiện một phép tính Argon2 trước khi trả lỗi.
-
-Lưu ý thêm: Cần bảo đảm cấu hình của `_DUMMY_HASH` tương đương hash thực tế và tránh để các nhánh lỗi khác làm lộ thông tin tài khoản. Ngoài ra, nên có rate limiting để tránh attacker lợi dụng chính phép tính Argon2 này nhằm làm cạn tài nguyên server.
-
-### 5. Điều quan trọng nhất cần hiểu
-Bạn có thể hiểu `burn_time()` như sau:
-- Nó không xác thực password của một tài khoản thực.
-- Nó không tạo password hay thay đổi database.
-- Nó cố tình thực hiện một phép tính Argon2 vô ích về mặt đăng nhập.
-- Mục đích là làm cho hai trường hợp email tồn tại và không tồn tại có chi phí xử lý gần tương đương.
-
-Nói ngắn gọn: `burn_time()` chấp nhận tốn thêm tài nguyên server để đổi lấy việc attacker khó dò ra email nào đã đăng ký trong OGK.
-
----
-
-**Prompt:**
-```python
-_PREFIX = "v1:"
-_aes = AESGCM(hmac.new(settings.master_key.encode(), b"field-encryption-v1", hashlib.sha256).digest())
-
-
-def encrypt_text(plain: str) -> str:
-    nonce = os.urandom(12)
-    ct = _aes.encrypt(nonce, plain.encode("utf-8"), None)
-    return _PREFIX + base64.urlsafe_b64encode(nonce + ct).decode()
-
-
-def decrypt_text(token: str) -> str:
-    if not token.startswith(_PREFIX):
-        return token
-    raw = base64.urlsafe_b64decode(token[len(_PREFIX):])
-    return _aes.decrypt(raw[:12], raw[12:], None).decode("utf-8")
-
-
-class EncryptedString(TypeDecorator):
-    """Cột tự mã hóa khi ghi, tự giải mã khi đọc. Không dùng để lọc/nhóm theo giá trị (mỗi lần mã hóa ra chuỗi khác nhau)."""
-
-    impl = Text
-    cache_ok = True
-
-    def process_bind_param(self, value, dialect):
-        return None if value is None else encrypt_text(value)
-
-    def process_result_value(self, value, dialect):
-        return None if value is None else decrypt_text(value)
-```
-giải thích đoạn code này trong file crypto, chức năng của từng hàm def
-
-**Câu trả lời:**
-Đoạn code này trong file `crypto.py` của OGK có chức năng mã hóa và giải mã dữ liệu nhạy cảm trước khi lưu vào database.
-
-Nó khác hoàn toàn với Argon2 mà chúng ta vừa tìm hiểu:
-- Argon2: Băm password, không thể khôi phục password gốc.
-- AES-GCM: Mã hóa dữ liệu, có thể giải mã để lấy lại dữ liệu ban đầu khi có khóa phù hợp.
-
-Mình sẽ đi từ cơ chế tổng thể đến từng hàm.
-
-### 1. Tổng quan cơ chế hoạt động
-Giả sử OGK lưu thông tin nhạy cảm của người dùng:
-
-```text
-Email: user@gmail.com
-```
-
-Nếu lưu trực tiếp vào database, người có quyền đọc database sẽ nhìn thấy email.
-
-Với đoạn code này, dữ liệu được mã hóa trước khi lưu:
-
-**Khi ghi dữ liệu (Encryption)**
-- Email gốc: `user@gmail.com` → AES-256-GCM + Secret Key → Chuỗi mã hóa: `v1:AbCd...` → Lưu vào Database
-
-**Khi đọc dữ liệu (Decryption)**
-- Database trả về chuỗi mã hóa → AES-256-GCM + Secret Key → Email gốc: `user@gmail.com`
-
-### 2. Giải thích từng phần code
-
-#### 2.1. PREFIX
-```python
-_PREFIX = "v1:"
-```
-
-Đây là tiền tố (prefix) dùng để đánh dấu phiên bản dữ liệu đã mã hóa.
-
-Ví dụ: `v1:AbCdEf123...`
-
-Tại sao cần nó?
-
-Giả sử sau này bạn thay đổi thuật toán hoặc cấu hình mã hóa:
-- `v1:` là dữ liệu được mã hóa theo phiên bản 1.
-- `v2:` có thể là dữ liệu được mã hóa theo phiên bản 2.
-
-Nhờ đó, hệ thống có thể phân biệt định dạng dữ liệu giữa các phiên bản.
-
-Đặc biệt, code của bạn còn sử dụng prefix để nhận biết dữ liệu cũ chưa được mã hóa.
-
-#### 2.2. Khởi tạo AES-GCM
-```python
-_aes = AESGCM(
-    hmac.new(
-        settings.master_key.encode(),
-        b"field-encryption-v1",
-        hashlib.sha256
-    ).digest()
-)
-```
-
-Đây là phần quan trọng nhất của file. Chúng ta tách thành từng bước.
-
-**Bước 1:**
-```python
-settings.master_key.encode()
-```
-Lấy master key từ cấu hình hệ thống và chuyển thành bytes. Master key là khóa bí mật được cấu hình trong OGK.
-
-**Bước 2:**
-```python
-hmac.new(
-    settings.master_key.encode(),
-    b"field-encryption-v1",
-    hashlib.sha256
-)
-```
-Sử dụng HMAC-SHA256 để tạo ra một khóa dẫn xuất từ master key. Ở đây:
-- `settings.master_key.encode()`: Khóa bí mật gốc.
-- `b"field-encryption-v1"`: Chuỗi dùng để phân biệt mục đích sử dụng khóa.
-- `hashlib.sha256`: Hàm hash SHA-256.
-
-Bạn có thể hiểu đây là cách tạo một khóa riêng dành cho việc mã hóa field.
-
-**Bước 3:**
-```python
-.digest()
-```
-Lấy kết quả dưới dạng bytes. SHA-256 tạo ra 32 bytes, tương đương 256 bit.
-
-**Bước 4:**
-```python
-AESGCM(...)
-```
-Khởi tạo đối tượng AES-GCM với khóa 256 bit vừa tạo.
-
-**AES-256-GCM:**
-AES là thuật toán mã hóa đối xứng:
-- Mã hóa sử dụng secret key.
-- Giải mã cũng sử dụng secret key đó.
-
-GCM là chế độ mã hóa có xác thực (Authenticated Encryption). Điểm đặc biệt của AES-GCM là nó vừa bảo mật nội dung, vừa kiểm tra tính toàn vẹn dữ liệu. Nếu attacker sửa ciphertext, quá trình giải mã sẽ thất bại.
-
-#### 2.3. Hàm `encrypt_text()`
-```python
-def encrypt_text(plain: str) -> str:
-    nonce = os.urandom(12)
-    ct = _aes.encrypt(
-        nonce,
-        plain.encode("utf-8"),
-        None
-    )
-    return _PREFIX + base64.urlsafe_b64encode(
-        nonce + ct
-    ).decode()
-```
-
-Chức năng: Nhận văn bản gốc và trả về văn bản đã mã hóa.
-
-Hãy phân tích từng dòng.
-
-**Dòng 1:**
-```python
-nonce = os.urandom(12)
-```
-Tạo một nonce ngẫu nhiên có độ dài 12 bytes (96 bit).
-
-Nonce là gì? Nonce là một giá trị được sử dụng trong quá trình mã hóa. Với AES-GCM, cần đảm bảo nonce không bị tái sử dụng với cùng một khóa.
-
-Ví dụ:
-- Lần mã hóa 1: `nonce_A`
-- Lần mã hóa 2: `nonce_B`
-- Lần mã hóa 3: `nonce_C`
-
-Mỗi lần mã hóa sẽ tạo nonce mới. Điều này giải thích tại sao cùng một email, khi mã hóa nhiều lần, lại cho kết quả khác nhau.
-
-**Dòng 2:**
-```python
-ct = _aes.encrypt(
-    nonce,
-    plain.encode("utf-8"),
-    None
-)
-```
-Đây là thao tác mã hóa thực sự. Ba tham số:
-
-| Tham số | Ý nghĩa |
-| :--- | :--- |
-| `nonce` | Giá trị nonce vừa tạo |
-| `plain.encode("utf-8")` | Chuyển văn bản thành bytes |
-| `None` | Không sử dụng additional authenticated data (AAD) |
-
-Kết quả `ct` chứa ciphertext và authentication tag. Authentication tag giúp AES-GCM phát hiện dữ liệu bị chỉnh sửa.
-
-**Dòng 3:**
-```python
-return _PREFIX + base64.urlsafe_b64encode(
-    nonce + ct
-).decode()
-```
-Ở đây có hai thao tác.
-- Thứ nhất: `nonce + ct` — Ghép nonce và ciphertext (bao gồm authentication tag) thành một chuỗi bytes.
-- Thứ hai: `base64.urlsafe_b64encode(...)` — Chuyển bytes thành chuỗi Base64 URL-safe để thuận tiện lưu vào database.
-
-Lưu ý: Base64 không phải mã hóa bảo mật. Nó chỉ là cách biểu diễn dữ liệu. Cuối cùng thêm `v1:` để đánh dấu phiên bản.
-
-#### 2.4. Hàm `decrypt_text()`
-```python
-def decrypt_text(token: str) -> str:
-    if not token.startswith(_PREFIX):
-        return token
-
-    raw = base64.urlsafe_b64decode(
-        token[len(_PREFIX):]
-    )
-
-    return _aes.decrypt(
-        raw[:12],
-        raw[12:],
-        None
-    ).decode("utf-8")
-```
-
-Chức năng: Giải mã dữ liệu để lấy lại văn bản ban đầu.
-
-**Bước 1: Kiểm tra prefix**
-```python
-if not token.startswith(_PREFIX):
-    return token
-```
-Nếu chuỗi không bắt đầu bằng `v1:`, hàm trả về nguyên giá trị. Tại sao? Để hỗ trợ dữ liệu cũ chưa được mã hóa.
-- Ví dụ: Database: `user@gmail.com` → Khi đọc, hàm nhận thấy không có `v1:` nên trả về `user@gmail.com`.
-- Còn nếu là: Database: `v1:AbCdEf123...` → Hàm sẽ tiến hành giải mã.
-
-**Bước 2: Giải mã Base64**
-```python
-raw = base64.urlsafe_b64decode(
-    token[len(_PREFIX):]
-)
-```
-Loại bỏ prefix `v1:` rồi chuyển Base64 trở lại bytes.
-
-**Bước 3: Tách nonce và ciphertext**
-```python
-raw[:12]
-raw[12:]
-```
-Bạn còn nhớ lúc mã hóa chúng ta ghép `nonce + ct`. Vì nonce có độ dài cố định 12 bytes nên khi giải mã:
-- `raw[:12]`: Lấy nonce.
-- `raw[12:]`: Lấy ciphertext cùng authentication tag.
-
-**Bước 4: Giải mã AES-GCM**
-```python
-_aes.decrypt(
-    raw[:12],
-    raw[12:],
-    None
-)
-```
-AES-GCM sử dụng secret key và nonce để giải mã. Nếu ciphertext hoặc authentication tag bị chỉnh sửa, hàm sẽ phát sinh lỗi xác thực thay vì trả về dữ liệu không đáng tin cậy. Cuối cùng `.decode("utf-8")` chuyển bytes trở lại chuỗi văn bản.
-
-#### 2.5. Class `EncryptedString`
-Đây là phần thú vị nhất khi xét kiến trúc backend của OGK.
-
-```python
-class EncryptedString(TypeDecorator):
-    """Cột tự mã hóa khi ghi, tự giải mã khi đọc."""
-
-    impl = Text
-    cache_ok = True
-```
-
-`TypeDecorator` là một tính năng của SQLAlchemy cho phép bạn tùy chỉnh cách dữ liệu được chuyển đổi trước khi ghi và sau khi đọc database.
-
-Nói đơn giản: Bạn có thể khiến một cột database tự động mã hóa và giải mã mà không cần gọi thủ công `encrypt_text()` và `decrypt_text()` ở mọi nơi.
-
-Có hai hàm quan trọng.
-
-**A. `process_bind_param()`**
-```python
-def process_bind_param(self, value, dialect):
-    return None if value is None else encrypt_text(value)
-```
-Hàm này được SQLAlchemy gọi khi chuẩn bị ghi dữ liệu vào database. Ví dụ:
-```python
-user.email = "user@gmail.com"
-db.add(user)
-db.commit()
-```
-Nếu cột `email` sử dụng kiểu `EncryptedString`, SQLAlchemy tự gọi `process_bind_param("user@gmail.com", dialect)`, sau đó `encrypt_text("user@gmail.com")`, và database nhận chuỗi đã mã hóa. Nếu `value is None`, nó giữ nguyên `None`, không thực hiện mã hóa.
-
-**B. `process_result_value()`**
-```python
-def process_result_value(self, value, dialect):
-    return None if value is None else decrypt_text(value)
-```
-Hàm này được SQLAlchemy gọi khi đọc dữ liệu từ database. Ví dụ:
-```python
-user = db.query(User).first()
-print(user.email)
-```
-Database thực tế đang lưu `v1:AbCdEf123...`, nhưng khi SQLAlchemy trả dữ liệu về Python, nó tự gọi `process_result_value(value, dialect)`, sau đó `decrypt_text(value)` → Kết quả: `user@gmail.com`. Bạn không cần tự gọi hàm giải mã mỗi khi đọc email.
-
-### 3. Tổng hợp luồng hoạt động của `EncryptedString`
-- **Khi ghi vào database:** `user.email = "user@gmail.com"` → SQLAlchemy gọi `process_bind_param()` → `encrypt_text()` → Database lưu ciphertext.
-- **Khi đọc từ database:** Database trả ciphertext → SQLAlchemy gọi `process_result_value()` → `decrypt_text()` → Python nhận email gốc.
-
-### 4. Tại sao docstring nói không dùng để lọc/nhóm theo giá trị?
-Trong code có chú thích:
-```python
-"""Không dùng để lọc/nhóm theo giá trị
-(mỗi lần mã hóa ra chuỗi khác nhau)."""
-```
-Đây là một lưu ý rất quan trọng.
-
-Giả sử bạn lưu `encrypt_text("user@gmail.com")`:
-- Kết quả lần 1: `v1:ABC123...`
-- Kết quả lần 2: `v1:XYZ789...`
-
-Hai chuỗi khác nhau vì nonce được tạo ngẫu nhiên. Do đó, nếu database tìm kiếm:
-```sql
-SELECT * FROM users
-WHERE email = 'user@gmail.com';
-```
-Nó sẽ không tìm được vì database không lưu email dạng plaintext. Thậm chí, nếu bạn mã hóa email ở phía Python rồi so sánh với giá trị trong database, kết quả cũng không khớp vì nonce mới tạo ra ciphertext khác.
-
-Đây là sự đánh đổi giữa bảo mật và khả năng truy vấn. Nếu cần tìm kiếm email, bạn có thể cân nhắc lưu thêm một giá trị HMAC riêng để tra cứu chính xác, thay vì dùng ciphertext để so sánh. Giá trị này phải được thiết kế riêng và không thay thế cho encryption.
-
-### 5. So sánh `crypto.py` và password hashing
-
-| Tiêu chí | Argon2 | AES-GCM |
-| :--- | :--- | :--- |
-| Mục đích | Bảo vệ password | Bảo vệ dữ liệu nhạy cảm |
-| Có thể khôi phục dữ liệu gốc? | Không | Có |
-| Có secret key? | Không | Có |
-| Có salt/nonce? | Salt | Nonce |
-| Kiểm tra tính toàn vẹn | Không phải chức năng chính | Có |
-| Sử dụng | Password | Email, thông tin nhạy cảm... |
-
-Một lưu ý bảo mật cho code OGK: `settings.master_key` phải được bảo vệ bên ngoài database, không commit lên GitHub, phải đủ ngẫu nhiên và cần có cơ chế quản lý phiên bản khóa. Đặc biệt, nếu thay master key mà không giữ khóa cũ, dữ liệu đã mã hóa bằng khóa cũ sẽ không giải mã được.
-
-Tóm lại: Trong OGK, `encrypt_text()` và `decrypt_text()` thực hiện mã hóa/giải mã thực tế bằng AES-GCM. Còn `EncryptedString` tích hợp hai thao tác đó vào SQLAlchemy, giúp việc bảo vệ dữ liệu diễn ra tự động khi ghi và đọc database.
-
----
-
-## Cuộc hội thoại 7 — Tổng quan kiến trúc hệ thống (`OGK-Server`, `OGK-Agent`, DNS Proxy & Dashboard)
-
-> **Nguồn:** [Gemini](https://gemini.google.com/app) — https://share.gemini.google/qZrlcc65ADKC  
-> **Thời gian:** Được tạo bằng Trợ giúp hằng ngày lúc 20:27 23 tháng 11, 2026 · Đã xuất bản vào lúc 15:37 29 tháng 12, 2026
-
----
-
-**Prompt:**
-tôi đang có 1 vài thắc mắc về đồ án tôi sắp làm, hãy giải đáp cho tôi 1 vài thắc mắc
-
-**Câu trả lời:**
-Tôi đã đọc kỹ toàn bộ đặc tả đồ án Xây dựng ứng dụng hỗ trợ quản lý việc sử dụng máy tính của trẻ em (OGK-Agent & OGK-Server) của bạn (`QuanLyMayTinhTreEm.docx`).
-
-Đề tài này có độ sâu kỹ thuật rất tốt về lập trình hệ thống trên Windows (Windows Service, `pywin32`, `psutil`, quyền LocalSystem), mạng máy tính (DNS Proxy `127.0.0.1:53`, DoH, TLS, WebSocket) và an toàn thông tin (mô hình hóa mối đe dọa STRIDE, DPAPI, Certificate Pinning, HMAC, Data Minimisation).
-
-Bạn đang có những thắc mắc gì (ví dụ: cách thiết kế kiến trúc, chọn thư viện Python phù hợp cho từng module, xử lý các ca khó như DNS Proxy/DoH/Monotonic clock, hay cách phân chia công việc cho nhóm 2 người trong 6 tuần)? Hãy đặt câu hỏi cụ thể để tôi hỗ trợ giải đáp chi tiết nhé!
-
----
-
 **Prompt:**
 tôi chỉ mới tìm hiểu về backend vài tháng, tôi đã biết cách xác thực, phân quyền (authentication, authorization) bằng jwt bằng access, refresh token, cách lưu trữ data bằng postgreSQL hoặc SQLite, nhưng về phần mạng (hay là phần python), phần ở trong hệ điều hành, nó hoạt động như thế nào, làm sao mà có thể tracking được những hành động của trẻ?
 
@@ -2560,3 +1716,837 @@ Toàn bộ luồng chạy ngoại tuyến và đồng bộ bù nằm ở `storag
 3. **Xử lý khi offline quá hạn, thu hồi thiết bị hoặc xóa dữ liệu:**
    - Nếu thiết bị mất kết nối vượt quá `offline.max_days` (mặc định **3 ngày**) với chế độ **`fail_closed`**, `QuotaEnforcer` tự động khóa máy để tránh việc rút dây mạng lách toàn bộ luật của phụ huynh.
    - Nếu trong lúc offline phụ huynh đã bấm **Gỡ thiết bị** trên Dashboard, ngay khi Agent kết nối lại và nhận `401`/`revoked`, callback `on_revoked` (`handle_revoked`) lập tức dừng đồng bộ và dọn credentials; còn nếu phụ huynh bấm **"Xóa toàn bộ dữ liệu của con tôi"**, Agent nhận mốc `purge_before` (qua WebSocket `purge_cache` hoặc Heartbeat) để xóa sạch sự kiện cũ và nạp lại bộ đếm trong `agent_cache.db`.
+
+
+## Cuộc hội thoại 1 — Báo cáo Server (`server/app/services/report.py`, `server/app/api/reports.py`)
+
+**Prompt:**
+hãy thiết kế phần `report` trong `server/app/services/` theo đúng khung và quy ước giống `audit.py`, `policy_signer.py`. Trước khi code cho mình hỏi luôn: ở hệ thống mình thì báo cáo nằm ở tầng `services/` khác gì với `api/reports.py`, và nên tách thành folder `report/` hay gom chung vào 1 file `report.py`?
+
+**Câu trả lời:**
+Để giữ kiến trúc server sạch và thống nhất với `audit.py` và `policy_signer.py`, trước tiên cần tách rõ ranh giới **2 tầng**:
+
+| Tầng | File | Trách nhiệm |
+| :--- | :--- | :--- |
+| **API Layer** | `server/app/api/reports.py` | Nhận HTTP request (`GET /reports/children/{child_id}/summary`, `export.csv`, `export.pdf`), kiểm tra đăng nhập/vai trò (`parent`, `child-view`), kiểm tra quyền sở hữu chống IDOR (`child_for_reader`), ghi `AuditLog` (`report.export`) và trả `Response`. |
+| **Service Layer** | `server/app/services/report.py` | Thuần nghiệp vụ tổng hợp số liệu từ DB (`build_summary`), tính khung ngày (`date_range`) và kết xuất định dạng (`render_csv`, `render_pdf`). Không dính tới HTTP request hay cookie. |
+
+Về tổ chức thư mục:
+- Nếu tách folder `report/` + `__init__.py` lúc này sẽ thừa cấu trúc vì toàn bộ logic báo cáo chỉ gồm **3 khối gắn chặt với nhau** (tổng hợp số liệu, xuất CSV, xuất PDF).
+- Nên gom gọn thành **1 file duy nhất `server/app/services/report.py`** cho đồng bộ với `audit.py` và `policy_signer.py`:
+
+```text
+server/app/services/
+├── __init__.py
+├── audit.py
+├── policy_signer.py
+└── report.py
+```
+
+**Prompt:**
+oke bỏ folder, gộp 1 file `report.py` luôn. Nhưng mà trong hệ thống mình có nguyên tắc minh bạch hai chiều (NT5) là phụ huynh với trẻ xem cùng số liệu, với lại dữ liệu sự kiện lưu theo `Child` và `Event` chứ không phải gom chung kiểu `User` đơn giản. Vậy `report.py` nên thiết kế hàm và truy vấn thế nào cho chuẩn kiến trúc?
+
+**Câu trả lời:**
+Đúng trọng tâm kiến trúc rồi. Thay vì viết hàm nhận list thô rồi lọc lại bằng vòng lặp Python (sẽ rất chậm khi `events` lên hàng chục nghìn dòng), `report.py` nên nhận trực tiếp `db: Session` và đối tượng `child: Child` đã qua kiểm tra quyền ở tầng API, rồi **đẩy việc tổng hợp xuống SQL (`SUM`, `COUNT`, `GROUP BY`)**:
+
+1. **Quan hệ dữ liệu chuẩn của Server:**
+   ```text
+   User (parent) ── 1:n ──► Child ── 1:m ──► Device ── 1:k ──► Event
+                                  └────────► ChildRequest
+   ```
+   - Vì bảng `events` có sẵn cột `child_id` và **composite index `ix_events_child_ts(child_id, ts)`**, báo cáo theo từng trẻ truy vấn thẳng trên `Event.child_id == child.id` mà không cần `JOIN` qua bảng `devices`.
+2. **Thiết kế 4 hàm cốt lõi trong `server/app/services/report.py`:**
+   - `date_range(range_, end)`: chuẩn hóa khung xem theo ngày (`day`) hoặc 7 ngày (`week`).
+   - `build_summary(db, child, start, end)`:
+     - Lọc theo **khoảng nửa mở `[lo, hi)`** (`Event.ts >= start 00:00` và `Event.ts < (end + 1 day) 00:00`) để không bao giờ tính trùng sự kiện rơi đúng mốc `00:00:00`.
+     - Tính tổng thời lượng theo ngày và **Top 10 ứng dụng** từ `SUM(Event.duration_sec)` của sự kiện `type == "app_stop"`.
+     - Tính **Top 10 tên miền** từ `COUNT(Event.id)` của `type == "domain_query"` (chỉ tên miền, không có URL đầy đủ theo NT2).
+     - Đếm số lần bị chặn (`blocked_app`, `blocked_domain`) và lấy danh sách `ChildRequest` trong cùng khoảng thời gian.
+     - Trả về **1 cấu trúc JSON duy nhất** dùng chung cho cả màn hình Phụ huynh và màn hình `child-view` (đảm bảo **NT5**).
+   - `render_csv(summary)`: xuất CSV có hàm `_safe()` chèn dấu `'` đầu ô nếu bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r` để **chống CSV Injection** (vì tên app/domain đến từ máy trẻ không được tin tưởng).
+   - `render_pdf(summary)`: xuất PDF bằng `reportlab`, tự dò font TTF hỗ trợ tiếng Việt (`OGK_PDF_FONT`, `DejaVuSans.ttf`, `arial.ttf`) và có cơ chế fallback `_ascii()` bỏ dấu nếu máy chạy thiếu font.
+
+**Prompt:**
+hãy code khung chuẩn của `server/app/services/report.py` theo thiết kế trên đi, ghi rõ quy ước thời gian với đơn vị luôn.
+
+**Câu trả lời:**
+```python
+"""Tổng hợp báo cáo cho phụ huynh và trẻ (cùng một bộ số liệu, NT5), xuất CSV/PDF.
+Quy ước: ngày tính theo UTC naive. Thời lượng ứng dụng = tổng duration_sec (giây) của app_stop;
+top tên miền = số lượt domain_query; lượt chặn = blocked_app + blocked_domain."""
+import csv
+import io
+from datetime import date, datetime, timedelta, timezone
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from app.models.child import Child
+from app.models.command import ChildRequest
+from app.models.event import Event
+
+BLOCK_TYPES = ("blocked_app", "blocked_domain")
+
+
+def date_range(range_: str, end: date) -> tuple[date, date]:
+    return (end, end) if range_ == "day" else (end - timedelta(days=6), end)
+
+
+def build_summary(db: Session, child: Child, start: date, end: date) -> dict:
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    in_range = (Event.child_id == child.id, Event.ts >= lo, Event.ts < hi)
+
+    # 1. Tổng thời lượng theo từng ngày (điền 0 cho ngày không có sự kiện)
+    day_col = func.date(Event.ts)
+    per_day = {
+        str(d): int(s or 0)
+        for d, s in db.execute(
+            select(day_col, func.sum(Event.duration_sec))
+            .where(*in_range, Event.type == "app_stop")
+            .group_by(day_col)
+        )
+    }
+    daily, cur = [], start
+    while cur <= end:
+        sec = per_day.get(cur.isoformat(), 0)
+        daily.append({"date": cur.isoformat(), "seconds": sec, "minutes": round(sec / 60, 1)})
+        cur += timedelta(days=1)
+
+    # 2. Top 10 ứng dụng & Top 10 tên miền & Số lượt chặn & Yêu cầu của trẻ
+    total = func.sum(Event.duration_sec)
+    top_apps = [
+        {"name": n, "seconds": int(s or 0), "minutes": round((s or 0) / 60, 1)}
+        for n, s in db.execute(
+            select(Event.subject, total)
+            .where(*in_range, Event.type == "app_stop")
+            .group_by(Event.subject).order_by(desc(total)).limit(10)
+        )
+    ]
+    queries = func.count(Event.id)
+    top_domains = [
+        {"name": n, "queries": int(c)}
+        for n, c in db.execute(
+            select(Event.subject, queries)
+            .where(*in_range, Event.type == "domain_query")
+            .group_by(Event.subject).order_by(desc(queries)).limit(10)
+        )
+    ]
+    blocks = {
+        t: int(c) for t, c in db.execute(
+            select(Event.type, queries)
+            .where(*in_range, Event.type.in_(BLOCK_TYPES))
+            .group_by(Event.type)
+        )
+    }
+    reqs = db.scalars(
+        select(ChildRequest)
+        .where(ChildRequest.child_id == child.id, ChildRequest.created_at >= lo, ChildRequest.created_at < hi)
+        .order_by(desc(ChildRequest.created_at)).limit(50)
+    ).all()
+
+    return {
+        "child": {"id": child.id, "display_name": child.display_name},
+        "range": {"start": start.isoformat(), "end": end.isoformat()},
+        "daily": daily,
+        "total_minutes": round(sum(d["seconds"] for d in daily) / 60, 1),
+        "top_apps": top_apps,
+        "top_domains": top_domains,
+        "blocks": {
+            "total": sum(blocks.values()),
+            "apps": blocks.get("blocked_app", 0),
+            "domains": blocks.get("blocked_domain", 0),
+        },
+        "requests": [
+            {"id": r.id, "type": r.type, "subject": r.subject, "minutes": r.minutes,
+             "status": r.status, "created_at": r.created_at.isoformat() + "Z"}
+            for r in reqs
+        ],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _safe(cell) -> str:
+    """Chống CSV injection cho dữ liệu đến từ máy trẻ."""
+    s = str(cell)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+```
+
+*(Phần `render_csv()` và `render_pdf()` dùng trực tiếp dict trả về từ `build_summary()` để đảm bảo số liệu trên Web, CSV và PDF luôn khớp 100%.)*
+
+---
+
+## Cuộc hội thoại 2 — Tích hợp Báo cáo & Vòng đời dữ liệu (`report.py`, `Retention_job.py`)
+
+**Prompt:**
+z khi tích hợp `report.py` vào `api/reports.py` và chạy thật với toàn bộ server thì có cần lưu ý gì về bảo mật, hiệu năng hay dữ liệu ko?
+
+**Câu trả lời:**
+Có **6 điểm kiến trúc quan trọng** bạn cần chốt chặt khi nối `report.py` với phần còn lại của server:
+
+1. **Lọc quyền sở hữu (chống IDOR) đặt ở `security/ownership.py`, không đặt trong `report.py`:**
+   - Endpoint `summary`, `export.csv`, `export.pdf` phải đi qua `child_for_reader(db, user, child_id)`.
+   - Nếu phụ huynh A cố gọi `/reports/children/{child_B}/summary` hoặc tài khoản `child-view` cố xem của trẻ khác, server trả **`404 Not Found`** (không trả `403` để tránh lộ ID đó có tồn tại trong hệ thống).
+2. **Bảo vệ dữ liệu nhạy cảm ngay ở tầng Model (`Child.display_name`):**
+   - Trong `models/child.py`, `display_name` chỉ lưu biệt danh (không họ tên thật/ngày sinh/ảnh) và được bọc bằng kiểu `EncryptedString` (mã hóa AES-GCM trong DB), nên khi `report.py` đọc `child.display_name`, SQLAlchemy tự giải mã trong RAM mà file `.db` trên ổ đĩa vẫn ở dạng mã hóa.
+3. **Thống nhất múi giờ & mốc thời gian toàn hệ thống (`utcnow()`):**
+   - SQLite không lưu `tzinfo`, nên toàn bộ `Event.ts`, `ChildRequest.created_at` đều chuẩn hóa về **UTC naive** qua `app.db.utcnow()`.
+   - Khoảng lọc `[lo, hi)` tránh đếm trùng biên ngày; khi trả JSON mới gắn hậu tố `"Z"` để frontend quy đổi về giờ địa phương (`UTC+7`).
+4. **Hiệu năng truy vấn & Index:**
+   - Bảng `events` phình rất nhanh theo thời gian. Phải giữ composite index `ix_events_child_ts (child_id, ts)` và chỉ tổng hợp bằng SQL `GROUP BY` thay vì load toàn bộ bản ghi `Event` lên RAM.
+5. **Chống CSV Injection & Ghi nhận kiểm toán xuất báo cáo:**
+   - Mọi ô `subject` từ máy trẻ đều đi qua `_safe()` trước khi ghi CSV.
+   - Mỗi lần xuất `export.csv` hoặc `export.pdf` phải ghi `AuditLog` (`action="report.export"`) để phụ huynh lẫn hệ thống biết ai đã trích xuất dữ liệu lúc nào.
+6. **Quyền xóa toàn bộ dữ liệu (`DELETE /reports/children/{child_id}/data`):**
+   - Không chỉ xóa bảng `Event`, `ChildRequest`, `Command` trên Server mà còn phải cập nhật mốc `child.data_purged_at = now` và đẩy thông điệp **`purge_cache`** qua WebSocket xuống Agent (nếu Agent offline thì sẽ nhận mốc `purge_before` ở nhịp Heartbeat kế tiếp) để xóa luôn bộ đệm cục bộ trên máy trẻ.
+
+| Vấn đề | Tầng chịu trách nhiệm |
+| :--- | :--- |
+| Chống IDOR & quyền `parent` / `child-view` | `security/ownership.py` + `security/deps.py` |
+| Index truy vấn & mã hóa trường nhạy cảm | `models/event.py` + `models/child.py` |
+| Tổng hợp số liệu `[lo, hi)`, CSV Injection, PDF | `services/report.py` |
+| Ghi `AuditLog` & quản lý `db.commit()` | `api/reports.py` |
+| Xóa dữ liệu theo vòng đời & xóa theo yêu cầu | `services/Retention_job.py` |
+
+**Prompt:**
+oke rõ rành mạch các tầng rồi. Vậy xong `report.py` thì mục tiếp theo trong `server/app/services/` là gì, và nó gắn với tính năng xóa dữ liệu lúc nãy thế nào?
+
+**Câu trả lời:**
+Mục tiếp theo chính là **`Retention_job.py`** — module quản lý **vòng đời dữ liệu (Data Retention & Right to Erasure)** của server.
+
+```text
+server/app/services/
+├── __init__.py
+├── audit.py
+├── policy_signer.py
+├── report.py
+└── Retention_job.py   ◄── Tiếp theo
+```
+
+Nó đảm nhận **2 luồng song song**:
+1. **Dọn dẹp tự động định kỳ (`run_once` + `retention_loop`):**
+   - Chạy nền mỗi **24 giờ** (`retention_interval_hours`), xóa `Event`, `ChildRequest`, `Command` cũ hơn **90 ngày** (`retention_days`), đồng thời dọn `AuthSession` hết hạn, `DeviceToken` hết hạn/đã `revoked`, và `EnrollCode` quá hạn hơn 1 ngày.
+   - Giữ lại `AuditLog` theo chính sách kiểm toán riêng để không mất dấu vết thay đổi bảo mật.
+2. **Xóa dữ liệu tức thì theo yêu cầu (`delete_child_data`):**
+   - Được `api/reports.py` (`DELETE /reports/children/{child_id}/data`) gọi trực tiếp.
+   - Hàm chỉ thực hiện `DELETE` các bảng dữ liệu hành vi của trẻ đó và trả về số dòng đã xóa, **không tự `commit()`** để tầng API ghi `AuditLog` (`data.delete_all`), cập nhật `child.data_purged_at` và `commit()` nguyên tử cùng một lúc.
+
+---
+
+## Cuộc hội thoại 3 — Tác vụ nền, Vòng đời Server & SQLite (`Retention_job.py`, `main.py`, `db.py`)
+
+**Prompt:**
+cho mình hỏi sâu chỗ `retention_loop` trong `Retention_job.py`: mình chạy thẳng nó trong FastAPI hay phải tách ra service cron riêng? Với lại SQLite chạy song song vừa API vừa job xóa nền vậy có hay bị lỗi `database is locked` ko?
+
+**Câu trả lời:**
+Ở kiến trúc `OGK-Server`, ta gắn `retention_loop()` vào **`lifespan` của FastAPI** (`asyncio.create_task(retention_loop())` trong `server/app/main.py` và `task.cancel()` khi shutdown) để hệ thống tự vận hành gọn trong 1 tiến trình mà không cần cài thêm Redis/Celery hay Windows Task Scheduler phụ thuộc ngoài.
+
+Để không làm đơ server và hạn chế tối đa `database is locked`, có **3 kỹ thuật bắt buộc**:
+
+1. **Đẩy truy vấn DB sync sang threadpool (`run_in_threadpool`):**
+   - Vì SQLAlchemy trong dự án là sync, nếu chạy trực tiếp trong `async def retention_loop()` sẽ block toàn bộ event loop (làm treo cả WebSocket lẫn các API khác).
+   - Phải gọi `await run_in_threadpool(_job)` và bọc `try...except Exception` để 1 lần lỗi DB không làm chết vĩnh viễn vòng lặp nền.
+2. **Bật chế độ WAL và Foreign Keys ngay khi mở kết nối SQLite (`server/app/db.py`):**
+   - `PRAGMA journal_mode=WAL`: cho phép **nhiều luồng đọc đồng thời với 1 luồng ghi**, cực kỳ quan trọng khi Dashboard đang xem báo cáo, Agent đang gửi Heartbeat và Retention Job đang dọn dữ liệu.
+   - `PRAGMA foreign_keys=ON`: SQLite mặc định tắt kiểm tra khóa ngoại; bật lên để `ON DELETE CASCADE` dọn sạch bảng con khi xóa `Child` hoặc `Device`.
+3. **Thứ tự khởi động và Middleware trong `server/app/main.py`:**
+   - Khi khởi động (`lifespan`): tự chạy `Base.metadata.create_all(engine)`, kiểm tra migration cột mới, tự động `seal_policy()` cho các bản ghi policy cũ chưa có chữ ký HMAC, rồi mới bật `retention_loop()`.
+   - Ở tầng HTTP middleware: gắn `security_headers` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `HSTS`) **trước** rồi mới gắn `CORSMiddleware` **sau**, để CORS nằm ngoài cùng và mọi response lỗi vẫn có đủ CORS header.
+
+---
+
+## Cuộc hội thoại 4 — Giao tiếp thời gian thực Server ↔ Agent (`ws/devices.py`, `ws_manager.py`, `commands.py`, `events.py`)
+
+**Prompt:**
+mình sang phần giao tiếp giữa Server với Agent đi. Tại sao kiến trúc hệ thống lại dùng song song cả **WebSocket (`/ws/device`)** lẫn **Heartbeat 60 giây (`POST /heartbeat`)**? Mà nếu phụ huynh bấm "Khóa máy" ngay lúc mạng chập chờn hoặc Agent gửi ACK về cực nhanh thì Server xử lý sao để không bị mất lệnh hay sai trạng thái?
+
+**Câu trả lời:**
+Đây là mô hình **Hybrid Push + Pull**:
+- **WebSocket (`/ws/device`)** giải quyết độ trễ thấp (**< 5 giây**): đẩy ngay lệnh khẩn (`lock`, `unlock`, `add_time`), báo `policy_changed`, `revoked`, `purge_cache`, hoặc `sync_now`.
+- **Heartbeat 60s (`POST /heartbeat`)** giải quyết độ tin cậy: đồng bộ trạng thái thiết bị (`used_today_sec`, `locked`, `policy_version`, `tray_visible`, `agent_time`), phát hiện lệch giờ và **kéo lại mọi lệnh chưa nhận** nếu WebSocket bị rớt.
+
+**Cách Server chống mất lệnh & chống Race Condition (`commands.py` + `ws_manager.py`):**
+
+1. **Mọi lệnh đều lưu bền vững vào bảng `Command` trước (`status = "pending"`, `TTL = 60 phút`):**
+   - Trong `create_and_push()`: **bắt buộc `db.commit()` TRƯỚC khi đẩy WebSocket**.
+   - Nếu đẩy WS trước khi commit, Agent nhận lệnh và gọi `ack` sau vài ms sẽ không thấy bản ghi trong DB hoặc bị ghi đè ngược trạng thái.
+2. **Cầu nối Sync ↔ Async (`ws_manager.py`):**
+   - Endpoint REST chạy ở worker thread (sync), còn WebSocket nằm ở event loop chính (async). Hàm `push_from_sync()` dùng `anyio.from_thread.run(manager.push, ...)` để đẩy JSON sang đúng kết nối WS của `device_id`.
+3. **Cập nhật trạng thái có điều kiện:**
+   - Sau khi push thành công, chỉ chuyển sang `delivered` bằng câu lệnh có điều kiện `WHERE id = cmd.id AND status = 'pending'`. Nếu Agent đã kịp gửi `ack`, trạng thái `acked` sẽ được bảo toàn.
+4. **Cơ chế gửi lại khi online lại:**
+   - Khi Agent kết nối lại `/ws/device` (xác thực qua header `Authorization: Bearer`, không đặt token lên query string tránh lộ log) hoặc gọi `/heartbeat`, server tự động xả danh sách lệnh `pending`/`delivered` còn hạn 60 phút xuống.
+5. **Giới hạn mở rộng cần biết rõ:**
+   - `ConnectionManager` đang lưu map `{device_id: WebSocket}` trong RAM của 1 tiến trình server. Nếu scale lên nhiều worker/instance phía sau Load Balancer, cần thay bằng **Redis Pub/Sub**.
+
+**Prompt:**
+còn bên nhận sự kiện `POST /events/batch` thì sao? Máy trẻ mất mạng cả ngày xong kết nối lại đẩy hàng trăm event theo từng lô 500 cái, nếu mạng lag Agent retry lại cùng 1 lô thì Server chống trùng kiểu gì?
+
+**Câu trả lời:**
+Endpoint `POST /events/batch` (`server/app/api/events.py`) được thiết kế theo cơ chế **Idempotent Batch Ingestion**:
+- **Khóa chống trùng (`event_id` UNIQUE):** Server truy vấn trước các `event_id` đã tồn tại trong DB và loại cả trùng lặp trong cùng 1 lô.
+- **Chống Race Condition bằng Savepoint (`db.begin_nested()`):** Nếu 2 request retry đập vào server cùng lúc vượt qua bước check ban đầu và gặp `IntegrityError` lúc `commit()`, server `rollback()` và rơi về chế độ chèn từng dòng trong savepoint riêng — dòng trùng đếm vào `duplicates`, dòng mới vẫn lưu thành công.
+- **Lọc bảo mật & quyền riêng tư ngay ở cổng vào:**
+  - Chặn giả mạo thiết bị (`e.device_id != device.id` hoặc `e.child_id != device.child_id` → `403`).
+  - `extra="forbid"` + regex `_SUBJECT` chặn mọi ký tự URL (`/ ? # : @ =`) để bảo đảm **NT2** (không bao giờ lưu URL đầy đủ).
+  - Từ chối sự kiện có `ts` ở tương lai quá **10 phút** (`events_max_future_min`).
+
+---
+
+## Cuộc hội thoại 5 — Chính sách, HMAC, Bảo mật & Minh bạch (`policy_service.py`, `auth.py`, `enroll.py`, `child_requests.py`)
+
+**Prompt:**
+sang phần lõi bảo mật của Server đi: tại sao Policy vừa ký HMAC theo `device_id` gửi cho Agent, lại vừa phải ký thêm 1 lớp HMAC riêng trong DB? Nếu có người mở thẳng file `openpact.db` sửa giờ chơi thì hệ thống phản ứng ra sao?
+
+**Câu trả lời:**
+Vì TLS chỉ bảo vệ dữ liệu trên đường truyền, còn hệ thống cần bảo vệ **tính toàn vẹn ở cả 2 đầu lưu trữ (at-rest)**:
+1. **`sign_policy(device_id, ...)`** (dẫn xuất khóa từ `master_key` + `"policy-signing-v1:" + device_id`): chống sửa file cache `agent_cache.db` hoặc giả mạo gói tin trên máy trẻ.
+2. **`sign_db_policy(...)`** (dẫn xuất khóa riêng với `"policy-db-signing-v1"`): chống sửa lén trực tiếp file `openpact.db` trên server mà bỏ qua API/AuditLog.
+
+**Khi phát hiện file `openpact.db` bị sửa trái phép (`verify_and_audit_policy`):**
+- Server **không bao giờ ký lại hoặc gửi dữ liệu bị sửa** xuống Agent.
+- Tự động phục hồi bản hợp lệ gần nhất theo chuỗi fallback: `signed_snapshot` (đã xác thực lại HMAC) → `AuditLog` (`policy.update` gần nhất) → `default_policy_data(age_group)`.
+- Tính `policy_tamper_hash` để chỉ ghi 1 dòng `AuditLog` (`policy.tamper_detected`, kèm diff từng trường bị sửa) cho mỗi trạng thái giả mạo mới (tránh spam log mỗi 60s).
+- Dashboard hiện banner cảnh báo đỏ, còn `GET /policy/device` trả cờ `tampered: true` kèm `signature: ""` để Agent từ chối ghi đè.
+
+**Prompt:**
+còn về phân quyền, xác thực 2 đầu (Web với Agent), ghép đôi thiết bị và mấy cơ chế chống qua mặt như lùi đồng hồ hay ẩn icon Tray thì Server đang tổ chức tổng thể thế nào?
+
+**Câu trả lời:**
+Bạn có thể hình dung toàn bộ kiến trúc bảo mật & tính năng đồng hành của `OGK-Server` qua **4 trụ cột**:
+
+1. **Xác thực tách biệt 2 đầu (`auth.py`, `deps.py`, `devices_auth.py`):**
+   - **Web (Phụ huynh & `child-view`):** Server-side Session Cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, TTL 12h) + bắt buộc header `X-CSRF-Token` cho mọi thao tác ghi; mật khẩu băm **Argon2id** (≥ 10 ký tự), khóa 15 phút sau 5 lần sai, dùng `burn_time()` chống timing attack dò email, hỗ trợ **2FA TOTP**.
+   - **Agent:** Cặp `access_token` (15 phút) + `refresh_token` (30 ngày, **xoay vòng 1 lần dùng**) lưu dưới dạng hash SHA-256 trong `device_tokens` để thu hồi tức thì.
+2. **Ghép đôi an toàn & Cài lại thiết bị (`enroll.py`):**
+   - Mã 8 ký tự (bỏ `O/0/I/1`), hạn 10 phút, đánh dấu `used_at` bằng câu SQL nguyên tử (`WHERE used_at IS NULL`) chống 2 máy claim cùng lúc.
+   - Cài lại trên cùng 1 máy (`fingerprint_hash`) sẽ tự động `revoked` thiết bị & token cũ; trao `device_key` đúng 1 lần qua TLS để Agent lưu bằng Windows DPAPI.
+   - Gỡ cài đặt hợp pháp (`POST /enroll/uninstall`) bắt buộc xác thực đúng mật khẩu phụ huynh và ghi `AuditLog`.
+3. **Bất biến Policy & 4 nhóm tuổi (`policy_service.py`):**
+   - Giữ cứng danh sách **10 tên miền miễn chặn NT6** (tổng đài 111, cổng giáo dục/y tế...) — vừa chặn `422` lúc phụ huynh cấu hình sai, vừa tự gộp lại ở `effective_data()` trước khi gửi Agent.
+   - Hỗ trợ 4 preset độ tuổi (`6-8`, `9-11`, `12-14`, `15-17`), lưới lịch `7×48`, chế độ tạm nghỉ `pause`, và quy tắc `offline: fail_closed` (mặc định 3 ngày) để tránh rút mạng lách giới hạn.
+4. **Minh bạch hai chiều & Phát hiện can thiệp (`child_requests.py`, `commands.py`):**
+   - **NT3 (`ChildRequest`):** Trẻ gửi yêu cầu `more_time` hoặc `false_block` (tối đa 5 yêu cầu chờ/máy). Khi phụ huynh duyệt, server tự động đẩy lệnh `add_time` hoặc tự mở khóa domain + tăng version policy + đẩy `policy_changed`.
+   - **Chống chỉnh đồng hồ (`clock_tamper`):** Ở mỗi Heartbeat, server đo `clock_skew_sec = agent_time - server_time`; nếu lệch `>= 5 phút` (hoặc nhảy đột ngột `>= 2 phút`), tự ghi `AuditLog` (`device.clock_tamper`) và tạo `Event(type="clock_tamper")`.
+   - **Chống giám sát ẩn (`tray_visible`):** Khi Agent báo mất biểu tượng Tray (`device.tray_lost`), server ghi log báo phụ huynh biết giám sát đã tự tạm dừng cho tới khi Tray được khôi phục (`device.tray_restored`).
+
+---
+
+## Cuộc hội thoại 6 — Bảo mật Server (`server/app/security/passwords.py`, `server/app/security/crypto.py`)
+
+**Prompt:**
+```python
+def burn_time(password: str) -> None:
+    _ctx.verify(password, _DUMMY_HASH)
+```
+cái chỗ hàm burntime này có tác dụng gì trong project này, nói cơ chế của nó
+
+**Câu trả lời:**
+Trong project OGK, hàm `burn_time()` có nhiệm vụ chống dò tìm email thông qua thời gian phản hồi của API đăng nhập (Timing Attack).
+
+Để hiểu cơ chế, hãy xét một tình huống thực tế.
+
+### 1. Vấn đề mà `burn_time()` giải quyết
+Giả sử database của OGK có 2 tài khoản:
+
+- `user1@gmail.com`
+- `user2@gmail.com`
+
+Một attacker muốn biết email nào đã đăng ký trong hệ thống.
+
+Họ thử đăng nhập bằng email và password bất kỳ.
+
+Nếu code không có `burn_time()`, luồng xử lý có thể như sau:
+
+**Trường hợp A: Email tồn tại**
+
+```text
+Nhận request
+    |
+    v
+Tìm thấy user trong database
+    |
+    v
+Lấy password_hash
+    |
+    v
+Chạy Argon2 để verify password
+    |
+    v
+Sai password
+    |
+    v
+Trả response
+```
+
+Thời gian xử lý: Ví dụ `200ms`.
+
+**Trường hợp B: Email không tồn tại**
+
+```text
+Nhận request
+    |
+    v
+Tìm user trong database
+    |
+    v
+Không tìm thấy user
+    |
+    v
+Trả response ngay
+```
+
+Thời gian xử lý: Ví dụ `2ms`.
+
+**Thời gian phản hồi khi chưa có `burn_time()`**
+- Email tồn tại: `200ms`
+- Email không tồn tại: `2ms`
+
+Có thể bị khai thác: Attacker có thể dựa vào chênh lệch thời gian để suy đoán email có tồn tại hay không.
+
+### 2. Cơ chế của `burn_time()`
+Đây là code của bạn:
+
+```python
+def burn_time(password: str) -> None:
+    _ctx.verify(password, _DUMMY_HASH)
+```
+
+Trước đó, project đã tạo:
+
+```python
+_DUMMY_HASH = _ctx.hash(
+    "ogk-dummy-password-for-timing"
+)
+```
+
+Có hai thành phần:
+- `_DUMMY_HASH`: Một password hash giả được tạo trước.
+- `burn_time()`: Thực hiện xác minh password với hash giả để tiêu tốn thời gian tính toán.
+
+**Cách nó hoạt động**
+
+Giả sử attacker nhập:
+- Email: `unknown@gmail.com`
+- Password: `abc123`
+
+Hệ thống không tìm thấy email trong database.
+
+Thay vì trả response ngay, hệ thống gọi:
+
+```python
+burn_time("abc123")
+```
+
+Bên trong hàm:
+
+```python
+_ctx.verify("abc123", _DUMMY_HASH)
+```
+
+Argon2 sẽ thực hiện quá trình xác minh:
+- Đọc salt và tham số từ `_DUMMY_HASH`.
+- Cấp phát bộ nhớ theo cấu hình Argon2.
+- Tính toán hash dựa trên password `abc123`.
+- So sánh kết quả với hash giả.
+- Trả về `False` vì password không khớp.
+
+Điểm quan trọng: Dù kết quả là `False`, Argon2 vẫn phải thực hiện quá trình tính toán tốn RAM và thời gian.
+
+Nó không dừng ngay khi biết password sai.
+
+### 3. So sánh trước và sau khi có `burn_time()`
+
+**Trước khi có `burn_time()`**
+- Email tồn tại: `200ms` — Tìm user → Argon2 verify → Trả response
+- Email không tồn tại: `2ms` — Tìm user → Trả response ngay
+
+**Sau khi có `burn_time()`**
+- Email tồn tại: `~200ms` — Tìm user → Argon2 verify → Trả response
+- Email không tồn tại: `~200ms` — Tìm user → Argon2 verify giả (`burn_time`) → Trả response
+
+Thời gian chỉ mang tính minh họa. Thực tế không nhất thiết bằng nhau hoàn toàn.
+Như vậy, attacker khó phân biệt hai trường hợp thông qua thời gian phản hồi.
+
+### 4. Trong project OGK, nên sử dụng như thế nào?
+Ví dụ trong `auth.py`, phần xử lý login có thể được viết như sau:
+
+```python
+user = db.query(User).filter(
+    User.email == email
+).first()
+
+if user is None:
+    burn_time(password)
+    raise HTTPException(
+        status_code=401,
+        detail="Email hoặc mật khẩu không chính xác"
+    )
+
+if not verify_password(password, user.password_hash):
+    raise HTTPException(
+        status_code=401,
+        detail="Email hoặc mật khẩu không chính xác"
+    )
+```
+
+Ở đây có hai nhánh:
+- Không tìm thấy user: chạy `burn_time()`.
+- Tìm thấy user: chạy `verify_password()`.
+
+Cả hai đều thực hiện một phép tính Argon2 trước khi trả lỗi.
+
+Lưu ý thêm: Cần bảo đảm cấu hình của `_DUMMY_HASH` tương đương hash thực tế và tránh để các nhánh lỗi khác làm lộ thông tin tài khoản. Ngoài ra, nên có rate limiting để tránh attacker lợi dụng chính phép tính Argon2 này nhằm làm cạn tài nguyên server.
+
+### 5. Điều quan trọng nhất cần hiểu
+Bạn có thể hiểu `burn_time()` như sau:
+- Nó không xác thực password của một tài khoản thực.
+- Nó không tạo password hay thay đổi database.
+- Nó cố tình thực hiện một phép tính Argon2 vô ích về mặt đăng nhập.
+- Mục đích là làm cho hai trường hợp email tồn tại và không tồn tại có chi phí xử lý gần tương đương.
+
+Nói ngắn gọn: `burn_time()` chấp nhận tốn thêm tài nguyên server để đổi lấy việc attacker khó dò ra email nào đã đăng ký trong OGK.
+
+---
+
+**Prompt:**
+```python
+_PREFIX = "v1:"
+_aes = AESGCM(hmac.new(settings.master_key.encode(), b"field-encryption-v1", hashlib.sha256).digest())
+
+
+def encrypt_text(plain: str) -> str:
+    nonce = os.urandom(12)
+    ct = _aes.encrypt(nonce, plain.encode("utf-8"), None)
+    return _PREFIX + base64.urlsafe_b64encode(nonce + ct).decode()
+
+
+def decrypt_text(token: str) -> str:
+    if not token.startswith(_PREFIX):
+        return token
+    raw = base64.urlsafe_b64decode(token[len(_PREFIX):])
+    return _aes.decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+
+class EncryptedString(TypeDecorator):
+    """Cột tự mã hóa khi ghi, tự giải mã khi đọc. Không dùng để lọc/nhóm theo giá trị (mỗi lần mã hóa ra chuỗi khác nhau)."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else encrypt_text(value)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else decrypt_text(value)
+```
+giải thích đoạn code này trong file crypto, chức năng của từng hàm def
+
+**Câu trả lời:**
+Đoạn code này trong file `crypto.py` của OGK có chức năng mã hóa và giải mã dữ liệu nhạy cảm trước khi lưu vào database.
+
+Nó khác hoàn toàn với Argon2 mà chúng ta vừa tìm hiểu:
+- Argon2: Băm password, không thể khôi phục password gốc.
+- AES-GCM: Mã hóa dữ liệu, có thể giải mã để lấy lại dữ liệu ban đầu khi có khóa phù hợp.
+
+Mình sẽ đi từ cơ chế tổng thể đến từng hàm.
+
+### 1. Tổng quan cơ chế hoạt động
+Giả sử OGK lưu thông tin nhạy cảm của người dùng:
+
+```text
+Email: user@gmail.com
+```
+
+Nếu lưu trực tiếp vào database, người có quyền đọc database sẽ nhìn thấy email.
+
+Với đoạn code này, dữ liệu được mã hóa trước khi lưu:
+
+**Khi ghi dữ liệu (Encryption)**
+- Email gốc: `user@gmail.com` → AES-256-GCM + Secret Key → Chuỗi mã hóa: `v1:AbCd...` → Lưu vào Database
+
+**Khi đọc dữ liệu (Decryption)**
+- Database trả về chuỗi mã hóa → AES-256-GCM + Secret Key → Email gốc: `user@gmail.com`
+
+### 2. Giải thích từng phần code
+
+#### 2.1. PREFIX
+```python
+_PREFIX = "v1:"
+```
+
+Đây là tiền tố (prefix) dùng để đánh dấu phiên bản dữ liệu đã mã hóa.
+
+Ví dụ: `v1:AbCdEf123...`
+
+Tại sao cần nó?
+
+Giả sử sau này bạn thay đổi thuật toán hoặc cấu hình mã hóa:
+- `v1:` là dữ liệu được mã hóa theo phiên bản 1.
+- `v2:` có thể là dữ liệu được mã hóa theo phiên bản 2.
+
+Nhờ đó, hệ thống có thể phân biệt định dạng dữ liệu giữa các phiên bản.
+
+Đặc biệt, code của bạn còn sử dụng prefix để nhận biết dữ liệu cũ chưa được mã hóa.
+
+#### 2.2. Khởi tạo AES-GCM
+```python
+_aes = AESGCM(
+    hmac.new(
+        settings.master_key.encode(),
+        b"field-encryption-v1",
+        hashlib.sha256
+    ).digest()
+)
+```
+
+Đây là phần quan trọng nhất của file. Chúng ta tách thành từng bước.
+
+**Bước 1:**
+```python
+settings.master_key.encode()
+```
+Lấy master key từ cấu hình hệ thống và chuyển thành bytes. Master key là khóa bí mật được cấu hình trong OGK.
+
+**Bước 2:**
+```python
+hmac.new(
+    settings.master_key.encode(),
+    b"field-encryption-v1",
+    hashlib.sha256
+)
+```
+Sử dụng HMAC-SHA256 để tạo ra một khóa dẫn xuất từ master key. Ở đây:
+- `settings.master_key.encode()`: Khóa bí mật gốc.
+- `b"field-encryption-v1"`: Chuỗi dùng để phân biệt mục đích sử dụng khóa.
+- `hashlib.sha256`: Hàm hash SHA-256.
+
+Bạn có thể hiểu đây là cách tạo một khóa riêng dành cho việc mã hóa field.
+
+**Bước 3:**
+```python
+.digest()
+```
+Lấy kết quả dưới dạng bytes. SHA-256 tạo ra 32 bytes, tương đương 256 bit.
+
+**Bước 4:**
+```python
+AESGCM(...)
+```
+Khởi tạo đối tượng AES-GCM với khóa 256 bit vừa tạo.
+
+**AES-256-GCM:**
+AES là thuật toán mã hóa đối xứng:
+- Mã hóa sử dụng secret key.
+- Giải mã cũng sử dụng secret key đó.
+
+GCM là chế độ mã hóa có xác thực (Authenticated Encryption). Điểm đặc biệt của AES-GCM là nó vừa bảo mật nội dung, vừa kiểm tra tính toàn vẹn dữ liệu. Nếu attacker sửa ciphertext, quá trình giải mã sẽ thất bại.
+
+#### 2.3. Hàm `encrypt_text()`
+```python
+def encrypt_text(plain: str) -> str:
+    nonce = os.urandom(12)
+    ct = _aes.encrypt(
+        nonce,
+        plain.encode("utf-8"),
+        None
+    )
+    return _PREFIX + base64.urlsafe_b64encode(
+        nonce + ct
+    ).decode()
+```
+
+Chức năng: Nhận văn bản gốc và trả về văn bản đã mã hóa.
+
+Hãy phân tích từng dòng.
+
+**Dòng 1:**
+```python
+nonce = os.urandom(12)
+```
+Tạo một nonce ngẫu nhiên có độ dài 12 bytes (96 bit).
+
+Nonce là gì? Nonce là một giá trị được sử dụng trong quá trình mã hóa. Với AES-GCM, cần đảm bảo nonce không bị tái sử dụng với cùng một khóa.
+
+Ví dụ:
+- Lần mã hóa 1: `nonce_A`
+- Lần mã hóa 2: `nonce_B`
+- Lần mã hóa 3: `nonce_C`
+
+Mỗi lần mã hóa sẽ tạo nonce mới. Điều này giải thích tại sao cùng một email, khi mã hóa nhiều lần, lại cho kết quả khác nhau.
+
+**Dòng 2:**
+```python
+ct = _aes.encrypt(
+    nonce,
+    plain.encode("utf-8"),
+    None
+)
+```
+Đây là thao tác mã hóa thực sự. Ba tham số:
+
+| Tham số | Ý nghĩa |
+| :--- | :--- |
+| `nonce` | Giá trị nonce vừa tạo |
+| `plain.encode("utf-8")` | Chuyển văn bản thành bytes |
+| `None` | Không sử dụng additional authenticated data (AAD) |
+
+Kết quả `ct` chứa ciphertext và authentication tag. Authentication tag giúp AES-GCM phát hiện dữ liệu bị chỉnh sửa.
+
+**Dòng 3:**
+```python
+return _PREFIX + base64.urlsafe_b64encode(
+    nonce + ct
+).decode()
+```
+Ở đây có hai thao tác.
+- Thứ nhất: `nonce + ct` — Ghép nonce và ciphertext (bao gồm authentication tag) thành một chuỗi bytes.
+- Thứ hai: `base64.urlsafe_b64encode(...)` — Chuyển bytes thành chuỗi Base64 URL-safe để thuận tiện lưu vào database.
+
+Lưu ý: Base64 không phải mã hóa bảo mật. Nó chỉ là cách biểu diễn dữ liệu. Cuối cùng thêm `v1:` để đánh dấu phiên bản.
+
+#### 2.4. Hàm `decrypt_text()`
+```python
+def decrypt_text(token: str) -> str:
+    if not token.startswith(_PREFIX):
+        return token
+
+    raw = base64.urlsafe_b64decode(
+        token[len(_PREFIX):]
+    )
+
+    return _aes.decrypt(
+        raw[:12],
+        raw[12:],
+        None
+    ).decode("utf-8")
+```
+
+Chức năng: Giải mã dữ liệu để lấy lại văn bản ban đầu.
+
+**Bước 1: Kiểm tra prefix**
+```python
+if not token.startswith(_PREFIX):
+    return token
+```
+Nếu chuỗi không bắt đầu bằng `v1:`, hàm trả về nguyên giá trị. Tại sao? Để hỗ trợ dữ liệu cũ chưa được mã hóa.
+- Ví dụ: Database: `user@gmail.com` → Khi đọc, hàm nhận thấy không có `v1:` nên trả về `user@gmail.com`.
+- Còn nếu là: Database: `v1:AbCdEf123...` → Hàm sẽ tiến hành giải mã.
+
+**Bước 2: Giải mã Base64**
+```python
+raw = base64.urlsafe_b64decode(
+    token[len(_PREFIX):]
+)
+```
+Loại bỏ prefix `v1:` rồi chuyển Base64 trở lại bytes.
+
+**Bước 3: Tách nonce và ciphertext**
+```python
+raw[:12]
+raw[12:]
+```
+Bạn còn nhớ lúc mã hóa chúng ta ghép `nonce + ct`. Vì nonce có độ dài cố định 12 bytes nên khi giải mã:
+- `raw[:12]`: Lấy nonce.
+- `raw[12:]`: Lấy ciphertext cùng authentication tag.
+
+**Bước 4: Giải mã AES-GCM**
+```python
+_aes.decrypt(
+    raw[:12],
+    raw[12:],
+    None
+)
+```
+AES-GCM sử dụng secret key và nonce để giải mã. Nếu ciphertext hoặc authentication tag bị chỉnh sửa, hàm sẽ phát sinh lỗi xác thực thay vì trả về dữ liệu không đáng tin cậy. Cuối cùng `.decode("utf-8")` chuyển bytes trở lại chuỗi văn bản.
+
+#### 2.5. Class `EncryptedString`
+Đây là phần thú vị nhất khi xét kiến trúc backend của OGK.
+
+```python
+class EncryptedString(TypeDecorator):
+    """Cột tự mã hóa khi ghi, tự giải mã khi đọc."""
+
+    impl = Text
+    cache_ok = True
+```
+
+`TypeDecorator` là một tính năng của SQLAlchemy cho phép bạn tùy chỉnh cách dữ liệu được chuyển đổi trước khi ghi và sau khi đọc database.
+
+Nói đơn giản: Bạn có thể khiến một cột database tự động mã hóa và giải mã mà không cần gọi thủ công `encrypt_text()` và `decrypt_text()` ở mọi nơi.
+
+Có hai hàm quan trọng.
+
+**A. `process_bind_param()`**
+```python
+def process_bind_param(self, value, dialect):
+    return None if value is None else encrypt_text(value)
+```
+Hàm này được SQLAlchemy gọi khi chuẩn bị ghi dữ liệu vào database. Ví dụ:
+```python
+user.email = "user@gmail.com"
+db.add(user)
+db.commit()
+```
+Nếu cột `email` sử dụng kiểu `EncryptedString`, SQLAlchemy tự gọi `process_bind_param("user@gmail.com", dialect)`, sau đó `encrypt_text("user@gmail.com")`, và database nhận chuỗi đã mã hóa. Nếu `value is None`, nó giữ nguyên `None`, không thực hiện mã hóa.
+
+**B. `process_result_value()`**
+```python
+def process_result_value(self, value, dialect):
+    return None if value is None else decrypt_text(value)
+```
+Hàm này được SQLAlchemy gọi khi đọc dữ liệu từ database. Ví dụ:
+```python
+user = db.query(User).first()
+print(user.email)
+```
+Database thực tế đang lưu `v1:AbCdEf123...`, nhưng khi SQLAlchemy trả dữ liệu về Python, nó tự gọi `process_result_value(value, dialect)`, sau đó `decrypt_text(value)` → Kết quả: `user@gmail.com`. Bạn không cần tự gọi hàm giải mã mỗi khi đọc email.
+
+### 3. Tổng hợp luồng hoạt động của `EncryptedString`
+- **Khi ghi vào database:** `user.email = "user@gmail.com"` → SQLAlchemy gọi `process_bind_param()` → `encrypt_text()` → Database lưu ciphertext.
+- **Khi đọc từ database:** Database trả ciphertext → SQLAlchemy gọi `process_result_value()` → `decrypt_text()` → Python nhận email gốc.
+
+### 4. Tại sao docstring nói không dùng để lọc/nhóm theo giá trị?
+Trong code có chú thích:
+```python
+"""Không dùng để lọc/nhóm theo giá trị
+(mỗi lần mã hóa ra chuỗi khác nhau)."""
+```
+Đây là một lưu ý rất quan trọng.
+
+Giả sử bạn lưu `encrypt_text("user@gmail.com")`:
+- Kết quả lần 1: `v1:ABC123...`
+- Kết quả lần 2: `v1:XYZ789...`
+
+Hai chuỗi khác nhau vì nonce được tạo ngẫu nhiên. Do đó, nếu database tìm kiếm:
+```sql
+SELECT * FROM users
+WHERE email = 'user@gmail.com';
+```
+Nó sẽ không tìm được vì database không lưu email dạng plaintext. Thậm chí, nếu bạn mã hóa email ở phía Python rồi so sánh với giá trị trong database, kết quả cũng không khớp vì nonce mới tạo ra ciphertext khác.
+
+Đây là sự đánh đổi giữa bảo mật và khả năng truy vấn. Nếu cần tìm kiếm email, bạn có thể cân nhắc lưu thêm một giá trị HMAC riêng để tra cứu chính xác, thay vì dùng ciphertext để so sánh. Giá trị này phải được thiết kế riêng và không thay thế cho encryption.
+
+### 5. So sánh `crypto.py` và password hashing
+
+| Tiêu chí | Argon2 | AES-GCM |
+| :--- | :--- | :--- |
+| Mục đích | Bảo vệ password | Bảo vệ dữ liệu nhạy cảm |
+| Có thể khôi phục dữ liệu gốc? | Không | Có |
+| Có secret key? | Không | Có |
+| Có salt/nonce? | Salt | Nonce |
+| Kiểm tra tính toàn vẹn | Không phải chức năng chính | Có |
+| Sử dụng | Password | Email, thông tin nhạy cảm... |
+
+Một lưu ý bảo mật cho code OGK: `settings.master_key` phải được bảo vệ bên ngoài database, không commit lên GitHub, phải đủ ngẫu nhiên và cần có cơ chế quản lý phiên bản khóa. Đặc biệt, nếu thay master key mà không giữ khóa cũ, dữ liệu đã mã hóa bằng khóa cũ sẽ không giải mã được.
+
+Tóm lại: Trong OGK, `encrypt_text()` và `decrypt_text()` thực hiện mã hóa/giải mã thực tế bằng AES-GCM. Còn `EncryptedString` tích hợp hai thao tác đó vào SQLAlchemy, giúp việc bảo vệ dữ liệu diễn ra tự động khi ghi và đọc database.
+
+---
+
+## Cuộc hội thoại 7 — Tổng quan kiến trúc hệ thống (`OGK-Server`, `OGK-Agent`, DNS Proxy & Dashboard)
+
+> **Nguồn:** [Gemini](https://gemini.google.com/app) — https://share.gemini.google/qZrlcc65ADKC  
+> **Thời gian:** Được tạo bằng Trợ giúp hằng ngày lúc 20:27 23 tháng 11, 2026 · Đã xuất bản vào lúc 15:37 29 tháng 12, 2026
+
+---
+
