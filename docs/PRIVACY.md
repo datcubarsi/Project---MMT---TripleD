@@ -1,7 +1,7 @@
 <h1 align="center">CHÍNH SÁCH QUYỀN RIÊNG TƯ VÀ TỐI THIỂU DỮ LIỆU</h1>
 <p align="center"><strong>ĐỒ ÁN MÔN HỌC — OPENGUARD KIDS (OPENPACT)</strong></p>
 
-> Tài liệu đặc tả chính sách dữ liệu của hệ thống **OpenGuard Kids (OGK / OpenPact)** — *"Công cụ đồng hành, không phải phần mềm theo dõi lén"* (tham chiếu cùng `THREATMODEL.md` và `BaoCaoKyThuatMang.tex`) theo nguyên tắc **tối thiểu dữ liệu**, **minh bạch hai chiều** và **Nghị định 13/2023/NĐ-CP** về bảo vệ dữ liệu cá nhân của trẻ em.
+> Tài liệu đặc tả chính sách dữ liệu của hệ thống **OpenGuard Kids (OGK / OpenPact)** — *"Công cụ đồng hành, không phải phần mềm theo dõi lén"* (tham chiếu cùng `THREATMODEL.md` và `BaoCaoKyThuatMang.pdf`) theo nguyên tắc **tối thiểu dữ liệu**, **minh bạch hai chiều** và **Nghị định 13/2023/NĐ-CP** về bảo vệ dữ liệu cá nhân của trẻ em.
 
 ---
 
