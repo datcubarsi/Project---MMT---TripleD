@@ -41,7 +41,8 @@ python -m pip install -r requirements.txt -r agent\requirements.txt
 ## 2. Trường hợp A — Chạy Server và Agent trên CÙNG 1 MÁY (KHUYẾN KHÍCH)
 
 Phù hợp để tự chạy thử, kiểm tra tính năng hoặc demo nhanh trên 1 laptop.
-Đảm bảo đường dẫn cmd hiện tại đang ở thư mục chứa source code.
+
+Đảm bảo đường dẫn cmd hiện tại đang ở thư mục Project---MMT---TripleD.
 
 ### Bước 1: Chạy Server & Dashboard (mở cửa sổ CMD #1)
 
@@ -79,7 +80,7 @@ Chạy Agent theo **1 trong 2 chế độ**:
 
 - **Chế độ Test nhẹ (không cần quyền Admin — không khóa màn hình thật):**
   ```cmd
-  python -m ogk_agent.service run --dns-port 5353 --tray
+  python -m ogk_agent.service run --dns-port 15353 --tray
   ```
 - **Chế độ Chặn thật trên Chrome/Edge & Khóa máy thật** *(mở CMD #2 bằng **Run as Administrator**)*:
   ```cmd
