@@ -95,9 +95,9 @@ Sau khi Agent khởi động và hiện biểu tượng trên khay hệ thống 
 
 ### Bước 4: Kiểm tra nhanh hoạt động
 - Tải lại Dashboard (`F5`) → thiết bị chuyển từ **Offline** sang **Online**.
-- **Test chặn web (nếu chạy cổng 5353)** — mở CMD #3 trong `agent\`:
+- **Test chặn web (nếu chạy cổng 15353)** — mở CMD #3 trong `agent\`:
   ```cmd
-  python -m ogk_agent.service test-dns facebook.com m.tiktok.com dns.google www.google.com tongdai111.vn --port 5353
+  python -m ogk_agent.service test-dns facebook.com m.tiktok.com dns.google www.google.com canva.com chinhphu.vn --port 15353
   ```
 - **Test chặn ứng dụng thật**: Trên Dashboard → **Quy tắc & Lịch 7×48** → thêm `notepad.exe` vào danh sách chặn → bấm **Lưu** → mở Notepad trên máy sẽ tự bị tắt sau ~2 giây.
 - **Test lệnh khẩn**: Bấm **Khóa máy / Cộng +15 phút / Mở khóa** trên Dashboard → Agent nhận và thực thi trong < 5 giây.
