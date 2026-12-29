@@ -1,14 +1,14 @@
 # OpenPact (OGK) — Hệ thống Quản lý & Bảo vệ Trẻ em Trực tuyến Minh bạch
 
 OpenPact gồm 2 phần chính:
-- **`server/` + `dashboard/`**: Máy chủ backend & giao diện web cho Phụ huynh quản lý quy tắc, lịch 7×48, lệnh khóa/cộng giờ và xem báo cáo.
-- **`agent/`**: Phần mềm chạy trên máy Windows của trẻ để thực thi chặn web (DNS Proxy + SafeSearch), chặn ứng dụng (tên + SHA-256), đếm thời gian, khóa máy và hiển thị màn hình minh bạch.
+- **`server/` + `dashboard/`**: Máy chủ backend & giao diện web cho phụ huynh.
+- **`agent/`**: Phần mềm chạy trên máy Windows của trẻ để thực thi chặn web, chặn ứng dụng, đếm thời gian, khóa máy và hiển thị màn hình minh bạch.
 
 > Dự án viết hoàn toàn bằng **Python**, nên **không cần biên dịch (compile)** — chỉ cần cài thư viện là chạy được ngay.
 
 ---
 
-## 1. Chuẩn bị & Cài thư viện (làm 1 lần duy nhất)
+## 1. Chuẩn bị & Cài thư viện
 
 ### Yêu cầu
 - Hệ điều hành: **Windows 10 / 11**
@@ -42,7 +42,7 @@ python -m pip install -r requirements.txt -r agent\requirements.txt
 
 Phù hợp để tự chạy thử, kiểm tra tính năng hoặc demo nhanh trên 1 laptop.
 
-Đảm bảo đường dẫn cmd hiện tại đang ở thư mục Project---MMT---TripleD.
+Đảm bảo đường dẫn cmd hiện tại đang ở thư mục `Project---MMT---TripleD`.
 
 ### Bước 1: Chạy Server & Dashboard (mở cửa sổ CMD #1)
 
@@ -72,6 +72,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 4. Bấm nút **`Tạo mã ghép 8 ký tự`** → bấm **Sao chép mã** *(mã có hiệu lực 10 phút)*.
 
 ### Bước 3: Chạy Agent và Ghép đôi (mở cửa sổ CMD #2)
+Nếu muốn chạy chế độ chặn thật (Run as Administrator của CMD).
+
 Di chuyển vào thư mục agent
 ```cmd
 cd agent
